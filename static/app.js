@@ -62,6 +62,9 @@ const App = (() => {
     payrollTab: "all",
     selectedSlip: null,
     analyticsData: null,
+    anaTab: "bi",
+    mlData: null,
+    copilotHistory: [],
     charts: {},
   };
 
@@ -236,6 +239,7 @@ const App = (() => {
   function logout() {
     state.authenticated = false;
     state.actor = null;
+    state.copilotHistory = [];
     sessionStorage.removeItem("swabina_actor_id");
     document.getElementById("app-shell").classList.add("hidden");
     document.getElementById("auth-screen").classList.remove("hidden");
@@ -834,10 +838,10 @@ const App = (() => {
     document.getElementById("drawer-subtitle").textContent = `Pemohon: ${actorObj?.nama_lengkap || ""} (Sisa saldo: ${actorObj?.sisa_kuota ?? 12} hari)`;
 
     document.getElementById("drawer-body").innerHTML = `
-      <form id="drawer-cuti-form" onsubmit="App.submitCutiDrawer(event, '${esc(idPeg)}')">
+      <form id="drawer-cuti-form" data-peg="${esc(idPeg)}" onsubmit="App.submitCutiDrawer(event, '${esc(idPeg)}')">
         <div class="field">
           <label>Kategori Cuti</label>
-          <select id="dc-jenis" class="input" onchange="App.toggleSakitHint()">
+          <select id="dc-jenis" class="input" onchange="App.toggleSakitHint(); App.checkLeaveAiSim();">
             <option value="TAHUNAN">Cuti Tahunan (Memotong kuota tahunan)</option>
             <option value="SAKIT">Cuti Sakit (Wajib surat keterangan dokter)</option>
             <option value="KHUSUS">Izin / Cuti Khusus (Pernikahan, khitanan, dll.)</option>
@@ -847,16 +851,16 @@ const App = (() => {
         <div class="form-2col">
           <div class="field">
             <label>Tanggal Mulai</label>
-            <input id="dc-mulai" class="input tnum" type="date" required value="2026-11-16" onchange="App.calcDrawerWorkdays()" />
+            <input id="dc-mulai" class="input tnum" type="date" required value="2026-11-16" onchange="App.calcDrawerWorkdays(); App.checkLeaveAiSim();" />
           </div>
           <div class="field">
             <label>Tanggal Selesai</label>
-            <input id="dc-selesai" class="input tnum" type="date" required value="2026-11-17" onchange="App.calcDrawerWorkdays()" />
+            <input id="dc-selesai" class="input tnum" type="date" required value="2026-11-17" onchange="App.calcDrawerWorkdays(); App.checkLeaveAiSim();" />
           </div>
         </div>
         <div class="field">
           <label>Jumlah Hari Kerja</label>
-          <input id="dc-hari" class="input tnum" type="number" min="1" max="90" required value="2" />
+          <input id="dc-hari" class="input tnum" type="number" min="1" max="90" required value="2" onchange="App.checkLeaveAiSim()" />
           <span class="field-hint">Otomatis menghitung hari kerja (Senin–Jumat), dapat disesuaikan untuk shift pabrik.</span>
         </div>
         <div class="field">
@@ -865,7 +869,7 @@ const App = (() => {
         </div>
         <div class="field">
           <label>Lampiran Bukti / Surat Dokter (PDF atau JPG, maks. 5 MB)</label>
-          <input id="dc-file" class="input" type="file" accept=".pdf,.jpg,.jpeg,.png" />
+          <input id="dc-file" class="input" type="file" accept=".pdf,.jpg,.jpeg,.png" onchange="App.checkLeaveAiSim()" />
           <div id="dc-sakit-note" class="field-hint hidden" style="color: var(--accent-ink);">Cuti sakit wajib melampirkan surat keterangan dokter.</div>
           <div class="btn-row" style="margin-top: 8px;">
             <button type="button" class="btn btn-secondary btn-sm" onclick="App.mockDrawerDoc('surat_dokter_klinik.pdf', 460)">Lampirkan Contoh Surat (460 KB)</button>
@@ -875,6 +879,7 @@ const App = (() => {
           <input type="hidden" id="dc-mock-kb" value="0" />
           <div id="dc-mock-info" style="margin-top: 6px;"></div>
         </div>
+        <div id="dc-ai-preview" class="ai-advice-bar">Menghitung simulasi kesiapan pengajuan AI...</div>
       </form>`;
 
     document.getElementById("drawer-foot").classList.remove("hidden");
@@ -882,6 +887,7 @@ const App = (() => {
       <button type="button" class="btn btn-secondary" onclick="App.closeDrawer()">Batal</button>
       <button type="submit" form="drawer-cuti-form" class="btn btn-primary">Kirim Pengajuan</button>`;
     document.getElementById("drawer-backdrop").classList.remove("hidden");
+    checkLeaveAiSim();
   }
 
   function calcDrawerWorkdays() {
@@ -906,6 +912,39 @@ const App = (() => {
     document.getElementById("dc-mock-name").value = name;
     document.getElementById("dc-mock-kb").value = kb;
     document.getElementById("dc-mock-info").innerHTML = `<span class="badge ${kb > 5120 ? "badge-err" : "badge-ok"}">${esc(name)} (${kb} KB)</span>`;
+    checkLeaveAiSim();
+  }
+
+  async function checkLeaveAiSim() {
+    const box = document.getElementById("dc-ai-preview");
+    const form = document.getElementById("drawer-cuti-form");
+    if (!box || !form) return;
+    const idPeg = form.dataset.peg || state.actor?.id_pegawai || "PEG-003";
+    const hasFile = Boolean(document.getElementById("dc-file")?.files?.length) || Boolean(document.getElementById("dc-mock-name")?.value);
+    try {
+      const adv = await api("/api/ml/leave-simulate", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          id_pegawai: idPeg,
+          jenis_cuti: document.getElementById("dc-jenis").value,
+          tgl_mulai: document.getElementById("dc-mulai").value,
+          tgl_selesai: document.getElementById("dc-selesai").value,
+          total_hari_kerja: Math.max(1, Number(document.getElementById("dc-hari").value || 1)),
+          has_attachment: hasFile,
+        }),
+      });
+      const tone = adv.risk_level === "RENDAH" ? "badge-ok" : adv.risk_level === "SEDANG" ? "badge-warn" : "badge-err";
+      const notes = [...(adv.faktor_risiko || []), ...(adv.faktor_pendukung || [])].slice(0, 2);
+      box.innerHTML = `
+        <div class="ai-advice-head">
+          <strong>Evaluasi Kesiapan Cuti AI</strong>
+          <span class="badge ${tone}">Peluang Disetujui ${adv.kelayakan_pct}% &bull; ${esc(adv.rekomendasi)}</span>
+        </div>
+        <div style="color:var(--text-secondary);">${notes.map((n) => `&bull; ${esc(n)}`).join("<br/>")}</div>`;
+    } catch (_) {
+      box.textContent = "";
+    }
   }
 
   async function submitCutiDrawer(ev, idPeg) {
@@ -974,6 +1013,17 @@ const App = (() => {
                   <div style="margin-top:8px;font-size:13.5px;">
                     Periode: <strong class="tnum">${esc(item.tgl_mulai)} s.d. ${esc(item.tgl_selesai)}</strong> &mdash; "${esc(item.alasan_cuti)}"
                   </div>
+                  ${
+                    item.ai_advice
+                      ? `<div class="ai-advice-bar">
+                          <div class="ai-advice-head">
+                            <strong>Rekomendasi Sistem AI</strong>
+                            <span class="badge ${item.ai_advice.risk_level === "RENDAH" ? "badge-ok" : item.ai_advice.risk_level === "SEDANG" ? "badge-warn" : "badge-err"}">Skor Kelayakan ${item.ai_advice.kelayakan_pct}% &bull; ${esc(item.ai_advice.rekomendasi)}</span>
+                          </div>
+                          <div style="color:var(--text-secondary);">${[...(item.ai_advice.faktor_risiko || []), ...(item.ai_advice.faktor_pendukung || [])].slice(0, 2).map((x) => `&bull; ${esc(x)}`).join("<br/>")}</div>
+                        </div>`
+                      : ""
+                  }
                 </div>
               </div>
               <div style="text-align:right;min-width:150px;">
@@ -1221,6 +1271,15 @@ const App = (() => {
     document.getElementById("pay-kpi-pot").textContent = rp(kpi.total_potongan);
     document.getElementById("pay-kpi-net").textContent = rp(kpi.total_bersih);
 
+    const fcBanner = document.getElementById("pay-forecast-banner");
+    const fn = state.payrollData.forecast_next;
+    if (fn && perms().can_view_all_payroll) {
+      fcBanner.classList.remove("hidden");
+      fcBanner.innerHTML = `<div><strong>Prediksi Anggaran Bulan ${esc(fn.periode_bulan)} (Regresi Linear OLS):</strong> Estimasi Take Home Pay sebesar <strong>${rp(fn.total_bersih)}</strong> (+${Number(fn.growth_pct || 0).toFixed(2)}% &bull; R&sup2; = ${Number(fn.r2_bersih || 0).toFixed(4)}) dengan proyeksi lembur <strong>${Number(fn.total_jam_lembur || 0).toFixed(0)} jam</strong>.</div>`;
+    } else {
+      fcBanner.classList.add("hidden");
+    }
+
     renderPayrollTable();
   }
 
@@ -1384,8 +1443,18 @@ const App = (() => {
   }
 
   // =========================================================
-  // VIEW 7: LAPORAN EKSEKUTIF (FILTER BISNIS ALAMI)
+  // VIEW 7: LAPORAN EKSEKUTIF + STATISTIK, ML & PREDIKSI
   // =========================================================
+  function switchAnaTab(tab) {
+    state.anaTab = tab;
+    document.querySelectorAll("[data-ana-tab]").forEach((b) => b.classList.toggle("active", b.dataset.anaTab === tab));
+    document.getElementById("ana-panel-bi").classList.toggle("hidden", tab !== "bi");
+    document.getElementById("ana-panel-ml").classList.toggle("hidden", tab !== "ml");
+    if (tab === "ml" && state.mlData) {
+      renderMlInsights();
+    }
+  }
+
   function resetBusinessFilters() {
     document.getElementById("flt-periode").value = "ALL";
     document.getElementById("flt-dept").value = "ALL";
@@ -1394,10 +1463,12 @@ const App = (() => {
   }
 
   async function loadAnalitikView() {
+    const deptFilter = document.getElementById("flt-dept").value;
+    const statusFilter = document.getElementById("flt-status").value;
     const params = new URLSearchParams({
       periode_filter: document.getElementById("flt-periode").value,
-      dept_filter: document.getElementById("flt-dept").value,
-      status_filter: document.getElementById("flt-status").value,
+      dept_filter: deptFilter,
+      status_filter: statusFilter,
       min_payroll_dept: "0",
       min_hari_dept: "1",
       min_freq_cuti: "3",
@@ -1406,8 +1477,13 @@ const App = (() => {
       min_avg_cuti: "1",
       min_lembur_metode: "0",
     });
-    const res = await api(`/api/analytics?${params.toString()}`);
+    const mlParams = new URLSearchParams({ dept_filter: deptFilter, status_filter: statusFilter });
+    const [res, mlRes] = await Promise.all([
+      api(`/api/analytics?${params.toString()}`),
+      api(`/api/ml/insights?${mlParams.toString()}`),
+    ]);
     state.analyticsData = res.analytics;
+    state.mlData = mlRes;
     const a = state.analyticsData;
 
     document.getElementById("ana-ew-body").innerHTML =
@@ -1447,6 +1523,155 @@ const App = (() => {
             .join("");
 
     renderExecutiveCharts(a);
+    renderMlInsights();
+  }
+
+  function renderMlInsights() {
+    const ml = state.mlData;
+    if (!ml) return;
+    const fc = ml.forecasting;
+    const st = ml.descriptive_stats;
+    const km = ml.clustering;
+    const att = ml.attendance_burnout;
+
+    const mNet = fc.models?.total_bersih || {};
+    const mOt = fc.models?.total_jam_lembur || {};
+    const nov = fc.forecast?.[0] || {};
+    document.getElementById("ml-kpi-net").textContent = rp(nov.total_bersih || 0);
+    document.getElementById("ml-kpi-net-sub").textContent = `${nov.periode_bulan || "-"} • +${Number(mNet.next_growth_pct || 0).toFixed(2)}% (R² = ${Number(mNet.r2 || 0).toFixed(4)})`;
+    document.getElementById("ml-kpi-ot").textContent = `${Number(nov.total_jam_lembur || 0).toFixed(0)} Jam`;
+    document.getElementById("ml-kpi-ot-sub").textContent = `Tren +${Number(mOt.slope || 0).toFixed(1)} jam/bln (R² = ${Number(mOt.r2 || 0).toFixed(4)})`;
+    document.getElementById("ml-kpi-sil").textContent = Number(km.silhouette_score || 0).toFixed(4);
+    document.getElementById("ml-kpi-nb").textContent = `${att.accuracy_pct || 0}%`;
+    document.getElementById("ml-kpi-nb-sub").textContent = `${att.flagged_logs?.length || 0} anomali radius • ${att.burnout_alerts?.length || 0} burnout`;
+
+    document.getElementById("ml-desc-body").innerHTML = (st.descriptive || [])
+      .map((d) => {
+        const isRp = d.key.includes("gaji") || d.key.includes("upah") || d.key.includes("pph");
+        const fmt = (v) => (isRp ? rp(v) : Number(v).toFixed(2));
+        return `
+        <tr>
+          <td><strong>${esc(d.label)}</strong></td>
+          <td class="num">${fmt(d.mean)}</td>
+          <td class="num">${fmt(d.median)}</td>
+          <td class="num">${fmt(d.std)}</td>
+          <td class="num mono-subtle">${fmt(d.min)} – ${fmt(d.max)}</td>
+        </tr>`;
+      })
+      .join("");
+
+    document.getElementById("ml-corr-body").innerHTML = (st.correlations || [])
+      .map(
+        (c) => `
+      <tr>
+        <td><strong>${esc(c.pasangan)}</strong></td>
+        <td class="num"><span class="badge ${Math.abs(c.r) >= 0.5 ? "badge-info" : "badge-muted"}">${c.r > 0 ? "+" : ""}${Number(c.r).toFixed(4)}</span></td>
+        <td style="color:var(--text-secondary);font-size:12.5px;">${esc(c.interpretasi)}</td>
+      </tr>`
+      )
+      .join("");
+
+    document.getElementById("ml-cluster-body").innerHTML = (km.clusters || [])
+      .map(
+        (c) => `
+      <tr>
+        <td><span class="cluster-dot" style="background:${esc(c.warna)};"></span><strong>${esc(c.nama_klaster)}</strong></td>
+        <td class="num">${c.jumlah_pegawai} org</td>
+        <td class="num">${Number(c.avg_jam_ot).toFixed(1)} jam</td>
+        <td class="num">${Number(c.avg_radius_gps).toFixed(1)} m</td>
+        <td style="color:var(--text-secondary);font-size:12.5px;">${esc(c.rekomendasi)}</td>
+      </tr>`
+      )
+      .join("");
+
+    document.getElementById("ml-burnout-body").innerHTML = (att.burnout_alerts || [])
+      .map(
+        (b) => `
+      <tr>
+        <td><div class="cell-person">${avatarHtml(b.nama_lengkap, true)}<div><div class="cell-title">${esc(b.nama_lengkap)}</div><div class="cell-sub">${esc(b.status_karyawan)}</div></div></div></td>
+        <td>${esc(b.kode_departemen)}</td>
+        <td class="num">${Number(b.avg_jam_ot).toFixed(1)} jam</td>
+        <td class="num">${b.sisa_kuota} hr</td>
+        <td class="num"><span class="badge ${b.level === "TINGGI" ? "badge-err" : "badge-warn"}">${b.burnout_score} (${esc(b.level)})</span></td>
+      </tr>`
+      )
+      .join("");
+
+    if (typeof Chart === "undefined") return;
+    const upsert = (id, cfg) => {
+      if (state.charts[id]) state.charts[id].destroy();
+      const canvas = document.getElementById(id);
+      if (canvas) state.charts[id] = new Chart(canvas.getContext("2d"), cfg);
+    };
+
+    const hist = fc.historical || [];
+    const fut = fc.forecast || [];
+    const allLabels = [...hist.map((h) => h.periode_bulan), ...fut.map((f) => `${f.periode_bulan} (Pred)`)];
+    const actualNet = [...hist.map((h) => Math.round((h.total_bersih / 1e6) * 100) / 100), ...fut.map(() => null)];
+    const bridgeVal = hist.length ? Math.round((hist[hist.length - 1].total_bersih / 1e6) * 100) / 100 : null;
+    const predNet = [
+      ...hist.map((_, i) => (i === hist.length - 1 ? bridgeVal : null)),
+      ...fut.map((f) => Math.round((f.total_bersih / 1e6) * 100) / 100),
+    ];
+    const actualOt = [...hist.map((h) => h.total_jam_lembur), ...fut.map(() => null)];
+    const bridgeOt = hist.length ? hist[hist.length - 1].total_jam_lembur : null;
+    const predOt = [
+      ...hist.map((_, i) => (i === hist.length - 1 ? bridgeOt : null)),
+      ...fut.map((f) => Math.round(f.total_jam_lembur * 10) / 10),
+    ];
+
+    upsert("ch-ml-forecast", {
+      type: "line",
+      data: {
+        labels: allLabels,
+        datasets: [
+          { label: "THP Aktual (Juta Rp)", data: actualNet, borderColor: "#b91c1c", backgroundColor: "rgba(185,28,28,0.08)", tension: 0.25 },
+          { label: "Proyeksi THP OLS (Juta Rp)", data: predNet, borderColor: "#b91c1c", borderDash: [6, 5], tension: 0.25 },
+          { label: "Lembur Aktual (Jam)", data: actualOt, borderColor: "#2563eb", yAxisID: "y1", tension: 0.25 },
+          { label: "Proyeksi Lembur OLS (Jam)", data: predOt, borderColor: "#2563eb", borderDash: [6, 5], yAxisID: "y1", tension: 0.25 },
+        ],
+      },
+      options: {
+        responsive: true,
+        maintainAspectRatio: false,
+        scales: { y: { beginAtZero: false }, y1: { position: "right", grid: { drawOnChartArea: false } } },
+      },
+    });
+
+    const dsClusters = (km.clusters || []).map((c) => ({
+      label: c.nama_klaster,
+      data: (km.members || [])
+        .filter((m) => m.cluster === c.cluster)
+        .map((m) => ({
+          x: m.avg_jam_ot,
+          y: Math.round((m.gaji_pokok / 1e6) * 10) / 10,
+          nama: m.nama_lengkap,
+          rad: m.avg_rad,
+        })),
+      backgroundColor: c.warna,
+      pointRadius: 7,
+      pointHoverRadius: 9,
+    }));
+
+    upsert("ch-ml-clusters", {
+      type: "scatter",
+      data: { datasets: dsClusters },
+      options: {
+        responsive: true,
+        maintainAspectRatio: false,
+        scales: {
+          x: { title: { display: true, text: "Rata-rata Lembur / Bulan (Jam)" } },
+          y: { title: { display: true, text: "Gaji Pokok (Juta Rp)" } },
+        },
+        plugins: {
+          tooltip: {
+            callbacks: {
+              label: (ctx) => `${ctx.raw.nama}: ${ctx.raw.x} jam/bln, Rp ${ctx.raw.y} jt (GPS ${ctx.raw.rad}m)`,
+            },
+          },
+        },
+      },
+    });
   }
 
   function renderExecutiveCharts(a) {
@@ -1643,6 +1868,86 @@ const App = (() => {
     document.getElementById("help-modal").classList.add("hidden");
   }
 
+  // =========================================================
+  // ASISTEN AI SDM COPILOT (RBAC-SCOPED)
+  // =========================================================
+  function _miniMd(txt) {
+    return esc(txt)
+      .replace(/\*\*(.+?)\*\*/g, "<strong>$1</strong>")
+      .replace(/`([^`]+)`/g, "<code class=\"mono-subtle\">$1</code>")
+      .replace(/\n/g, "<br/>");
+  }
+
+  function renderCopilotFeed() {
+    const feed = document.getElementById("ai-chat-feed");
+    if (!feed) return;
+    feed.innerHTML = state.copilotHistory
+      .map((item) => {
+        if (item.role === "user") {
+          return `<div class="ai-bubble ai-bubble-user">${esc(item.text)}</div>`;
+        }
+        const hlHtml = (item.highlights || []).length
+          ? `<div class="ai-hl-grid">${item.highlights.map((h) => `<div class="ai-hl-card"><span>${esc(h.label)}</span><strong>${esc(h.value)}</strong></div>`).join("")}</div>`
+          : "";
+        const fuHtml = (item.followups || []).length
+          ? `<div class="ai-chip-row">${item.followups.map((q) => `<button type="button" class="ai-chip" onclick="App.askCopilot('${esc(q).replace(/'/g, "\\'")}')">${esc(q)}</button>`).join("")}</div>`
+          : "";
+        return `
+          <div class="ai-bubble ai-bubble-bot">
+            <div class="ai-model-tag">${esc(item.model_used || "Swabina AI")} &bull; ${esc(item.rbac_scope || "")}</div>
+            <div>${_miniMd(item.answer || "")}</div>
+            ${hlHtml}
+            ${fuHtml}
+          </div>`;
+      })
+      .join("");
+    feed.scrollTop = feed.scrollHeight;
+  }
+
+  async function openCopilotDrawer() {
+    const a = state.actor;
+    document.getElementById("drawer-title").textContent = "Asisten AI SDM (Swabina Copilot)";
+    document.getElementById("drawer-subtitle").textContent = `Sesi aktif: ${a?.nama_lengkap?.split(",")[0] || "-"} (${ROLE_LABELS[a?.rbac_role] || ""})`;
+
+    document.getElementById("drawer-body").innerHTML = `
+      <div id="ai-chat-feed" class="ai-chat-feed"></div>
+      <form id="ai-copilot-form" onsubmit="event.preventDefault(); App.askCopilot();">
+        <div class="field" style="margin-bottom:0;">
+          <label for="ai-q-input">Ajukan Pertanyaan SDM atau Analitik</label>
+          <div style="display:flex;gap:8px;">
+            <input id="ai-q-input" class="input" type="text" placeholder="Contoh: Berapa proyeksi payroll bulan depan?" required />
+            <button type="submit" class="btn btn-primary">Kirim</button>
+          </div>
+        </div>
+      </form>`;
+    document.getElementById("drawer-foot").classList.add("hidden");
+    document.getElementById("drawer-backdrop").classList.remove("hidden");
+
+    state.copilotHistory = [];
+    await askCopilot("Ringkasan status dan rekomendasi SDM sesuai hak akses saya");
+  }
+
+  async function askCopilot(presetQuestion = null) {
+    const input = document.getElementById("ai-q-input");
+    const q = (presetQuestion ?? input?.value ?? "").trim();
+    if (!q) return;
+    if (input && !presetQuestion) input.value = "";
+    state.copilotHistory.push({ role: "user", text: q });
+    renderCopilotFeed();
+    try {
+      const res = await api("/api/ai/ask", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ question: q }),
+      });
+      state.copilotHistory.push({ role: "bot", ...res });
+      renderCopilotFeed();
+    } catch (err) {
+      state.copilotHistory.push({ role: "bot", model_used: "Error", answer: err.message });
+      renderCopilotFeed();
+    }
+  }
+
   window.addEventListener("keydown", (e) => {
     if (e.key === "F1") {
       e.preventDefault();
@@ -1688,6 +1993,7 @@ const App = (() => {
     mockDrawerDoc,
     submitCutiDrawer,
     cancelCuti,
+    checkLeaveAiSim,
     setApprTab,
     decideCuti,
     filterPresensi,
@@ -1702,8 +2008,11 @@ const App = (() => {
     releaseSlip,
     openPayslipModal,
     loadAnalitikView,
+    switchAnaTab,
     resetBusinessFilters,
     exportAnalyticsCsv,
+    openCopilotDrawer,
+    askCopilot,
     loadKeamananView,
     togglePresentationMode,
     showSqlModal,

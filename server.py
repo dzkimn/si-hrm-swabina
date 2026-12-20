@@ -28,6 +28,12 @@ from db import (
     rows_to_dicts,
 )
 from payroll_engine import calculate_slip_figures, get_itemized_components, haversine_meters
+from ml_engine import (
+    answer_hr_copilot,
+    build_ml_insights_bundle,
+    evaluate_leave_request_ai,
+    forecast_payroll_overtime,
+)
 from queries import STATIC_QUERIES, run_all_analytics, run_named_query
 
 STATIC_DIR = APP_DIR / "static"
@@ -225,6 +231,19 @@ class ApprovalPayload(BaseModel):
     decision: str
     catatan_approver: str = Field(..., min_length=3, max_length=255)
     actor_id: str = "PEG-001"
+
+
+class LeaveSimulatePayload(BaseModel):
+    id_pegawai: str
+    jenis_cuti: str
+    tgl_mulai: str
+    tgl_selesai: str
+    total_hari_kerja: int = Field(..., ge=1, le=90)
+    has_attachment: bool = False
+
+
+class CopilotAskPayload(BaseModel):
+    question: str = Field(..., min_length=1, max_length=400)
 
 
 class PresensiPayload(BaseModel):
@@ -1020,6 +1039,18 @@ def api_approval_queue(request: Request) -> dict[str, Any]:
                 (actor["rbac_role"], actor["id_pegawai"]),
             ).fetchall()
         )
+        for item in pending:
+            item["ai_advice"] = evaluate_leave_request_ai(
+                conn,
+                item["id_pegawai"],
+                item["jenis_cuti"],
+                item["tgl_pengajuan"],
+                item["tgl_mulai"],
+                item["tgl_selesai"],
+                int(item["total_hari_kerja"]),
+                bool(item.get("nama_file")),
+                exclude_pengajuan_id=item["id_pengajuan"],
+            )
         return {
             "pending": pending,
             "rejected_history": {"rows": rejected_rows, "count": len(rejected_rows)},
@@ -1293,12 +1324,22 @@ def api_payroll(request: Request, periode: str = Query("2026-10")) -> dict[str, 
             params_pay,
         ).fetchone()
         q46 = run_named_query(conn, "4.6") if perms["can_view_all_payroll"] else {"columns": [], "rows": [], "count": 0}
+        forecast_next = None
+        if perms["can_view_all_payroll"]:
+            fc_bundle = forecast_payroll_overtime(conn, horizon=1)
+            if fc_bundle.get("forecast"):
+                forecast_next = {
+                    **fc_bundle["forecast"][0],
+                    "r2_bersih": fc_bundle["models"].get("total_bersih", {}).get("r2", 0.0),
+                    "growth_pct": fc_bundle["models"].get("total_bersih", {}).get("next_growth_pct", 0.0),
+                }
         return {
             "periods": periods,
             "active_periode": periode,
             "kpi": dict(kpi) if kpi else {},
             "slips": slips,
             "q46_kontrak_lembur": q46,
+            "forecast_next": forecast_next,
             "scope": "ALL" if perms["can_view_all_payroll"] else "SELF",
         }
 
@@ -1554,6 +1595,43 @@ def api_reset_db() -> dict[str, Any]:
     FAILED_LOGIN_TRACKER.clear()
     stats = init_db(force=True)
     return {"message": "Basis data SQLite berhasil direset ke 228 baris transaksi awal Minggu 9.", "db_stats": stats}
+
+
+@app.get("/api/ml/insights")
+def api_ml_insights(
+    request: Request,
+    dept_filter: str = Query("ALL"),
+    status_filter: str = Query("ALL"),
+) -> dict[str, Any]:
+    with get_connection() as conn:
+        actor = _resolve_actor(conn, request)
+        _require_perm(actor, "can_view_analytics", "Modul Prediksi & Machine Learning Eksekutif hanya diotorisasi untuk Direksi.")
+        return build_ml_insights_bundle(conn, dept_filter=dept_filter, status_filter=status_filter)
+
+
+@app.post("/api/ml/leave-simulate")
+def api_ml_leave_simulate(payload: LeaveSimulatePayload, request: Request) -> dict[str, Any]:
+    with get_connection() as conn:
+        actor = _resolve_actor(conn, request)
+        if not actor["permissions"]["can_view_all_cuti"] and payload.id_pegawai != actor["id_pegawai"]:
+            _raise_api(403, "ERR-RBAC-403", "Anda hanya dapat menyimulasikan kesiapan cuti untuk akun Anda sendiri.")
+        return evaluate_leave_request_ai(
+            conn,
+            payload.id_pegawai,
+            payload.jenis_cuti,
+            dt.date.today().isoformat(),
+            payload.tgl_mulai,
+            payload.tgl_selesai,
+            payload.total_hari_kerja,
+            payload.has_attachment,
+        )
+
+
+@app.post("/api/ai/ask")
+def api_ai_ask(payload: CopilotAskPayload, request: Request) -> dict[str, Any]:
+    with get_connection() as conn:
+        actor = _resolve_actor(conn, request)
+        return answer_hr_copilot(conn, actor, payload.question)
 
 
 # Serve Frontend SPA & static assets (literal "static" agar terpromosi ke Vercel CDN saat build)

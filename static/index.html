@@ -213,6 +213,10 @@
         </div>
 
         <div class="topbar-right">
+          <button class="btn btn-secondary btn-sm" onclick="App.openCopilotDrawer()" title="Asisten AI SDM Berbasis Data & RBAC">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 3l1.9 5.8L20 11l-6.1 2.2L12 19l-1.9-5.8L4 11l6.1-2.2z"/></svg>
+            <span>Asisten AI</span>
+          </button>
           <select id="topbar-actor-switch" class="role-switch-select" aria-label="Ganti Akun Sesi" onchange="App.switchActor(this.value)"></select>
           <button class="btn btn-secondary btn-sm" onclick="App.openHelpModal()" title="Pintasan F1">Panduan</button>
         </div>
@@ -478,6 +482,8 @@
             </div>
           </div>
 
+          <div id="pay-forecast-banner" class="banner banner-info hidden"></div>
+
           <div class="kpi-grid">
             <div class="kpi-card">
               <div class="kpi-title">Total Penghasilan Bruto</div>
@@ -529,14 +535,18 @@
           </div>
         </section>
 
-        <!-- VIEW 7: LAPORAN EKSEKUTIF -->
+        <!-- VIEW 7: LAPORAN EKSEKUTIF & PREDIKSI ML -->
         <section id="view-analitik" class="app-view hidden">
           <div class="page-header">
             <div>
-              <h1>Laporan &amp; Analitik Eksekutif</h1>
-              <p>Ringkasan realisasi biaya SDM, tren lembur bulanan, pola absensi, dan beban persetujuan.</p>
+              <h1>Laporan Eksekutif &amp; Prediksi ML</h1>
+              <p>Analitik biaya SDM 3 bulan, statistik deskriptif, proyeksi regresi linear, dan klastering K-Means.</p>
             </div>
             <div class="btn-row">
+              <div class="pill-tabs">
+                <button class="pill-tab active" data-ana-tab="bi" onclick="App.switchAnaTab('bi')">Ringkasan BI &amp; SQL</button>
+                <button class="pill-tab" data-ana-tab="ml" onclick="App.switchAnaTab('ml')">Statistik, ML &amp; Prediksi</button>
+              </div>
               <button class="btn btn-secondary" onclick="App.exportAnalyticsCsv()">Unduh CSV</button>
               <button class="btn btn-secondary" onclick="window.print()">Cetak Ringkasan</button>
             </div>
@@ -579,82 +589,196 @@
             </div>
           </div>
 
-          <div class="grid-2">
-            <div class="card">
-              <div class="card-head">
-                <div>
-                  <h3>Realisasi Gaji &amp; Biaya Lembur per Departemen</h3>
-                  <div class="card-head-sub">Akumulasi pengeluaran bersih dan upah lembur unit kerja</div>
+          <div id="ana-panel-bi">
+            <div class="grid-2">
+              <div class="card">
+                <div class="card-head">
+                  <div>
+                    <h3>Realisasi Gaji &amp; Biaya Lembur per Departemen</h3>
+                    <div class="card-head-sub">Akumulasi pengeluaran bersih dan upah lembur unit kerja</div>
+                  </div>
+                  <button class="btn btn-secondary btn-sm pres-only hidden" onclick="App.showSqlModal('q53_payroll_dept')">Lihat SQL</button>
                 </div>
-                <button class="btn btn-secondary btn-sm pres-only hidden" onclick="App.showSqlModal('q53_payroll_dept')">Lihat SQL</button>
+                <div class="card-body"><div class="chart-box"><canvas id="ch-payroll-dept"></canvas></div></div>
               </div>
-              <div class="card-body"><div class="chart-box"><canvas id="ch-payroll-dept"></canvas></div></div>
+
+              <div class="card">
+                <div class="card-head">
+                  <div>
+                    <h3>Tren Pengeluaran Gaji &amp; Jam Lembur Bulanan</h3>
+                    <div class="card-head-sub">Perbandingan total penghasilan bruto dan jam lembur</div>
+                  </div>
+                  <button class="btn btn-secondary btn-sm pres-only hidden" onclick="App.showSqlModal('q54_tren_bulanan')">Lihat SQL</button>
+                </div>
+                <div class="card-body"><div class="chart-box"><canvas id="ch-tren-bulanan"></canvas></div></div>
+              </div>
+
+              <div class="card">
+                <div class="card-head">
+                  <div>
+                    <h3>Beban Pengajuan Cuti per Departemen</h3>
+                    <div class="card-head-sub">Total hari kerja cuti yang diajukan dan disetujui</div>
+                  </div>
+                  <button class="btn btn-secondary btn-sm pres-only hidden" onclick="App.showSqlModal('q51_cuti_dept')">Lihat SQL</button>
+                </div>
+                <div class="card-body"><div class="chart-box"><canvas id="ch-cuti-dept"></canvas></div></div>
+              </div>
+
+              <div class="card">
+                <div class="card-head">
+                  <div>
+                    <h3>Distribusi Beban Tinjauan Penyetuju</h3>
+                    <div class="card-head-sub">Perbandingan persetujuan, penolakan, dan antrean aktif per pejabat</div>
+                  </div>
+                  <button class="btn btn-secondary btn-sm pres-only hidden" onclick="App.showSqlModal('q55_approver_bottleneck')">Lihat SQL</button>
+                </div>
+                <div class="card-body"><div class="chart-box"><canvas id="ch-approver-load"></canvas></div></div>
+              </div>
             </div>
 
-            <div class="card">
-              <div class="card-head">
-                <div>
-                  <h3>Tren Pengeluaran Gaji &amp; Jam Lembur Bulanan</h3>
-                  <div class="card-head-sub">Perbandingan total penghasilan bruto dan jam lembur</div>
+            <div class="grid-2">
+              <div class="card">
+                <div class="card-head">
+                  <div>
+                    <h3>Pemantauan Frekuensi Cuti Tinggi</h3>
+                    <div class="card-head-sub">Karyawan dengan minimal 3 kali pengajuan cuti pada periode terpilih</div>
+                  </div>
+                  <button class="btn btn-secondary btn-sm pres-only hidden" onclick="App.showSqlModal('q52_early_warning')">Lihat SQL</button>
                 </div>
-                <button class="btn btn-secondary btn-sm pres-only hidden" onclick="App.showSqlModal('q54_tren_bulanan')">Lihat SQL</button>
+                <div class="table-wrap">
+                  <table class="sa-table">
+                    <thead><tr><th>Karyawan</th><th>Status</th><th>Divisi</th><th class="num">Frekuensi</th><th class="num">Total Hari</th></tr></thead>
+                    <tbody id="ana-ew-body"></tbody>
+                  </table>
+                </div>
               </div>
-              <div class="card-body"><div class="chart-box"><canvas id="ch-tren-bulanan"></canvas></div></div>
-            </div>
 
-            <div class="card">
-              <div class="card-head">
-                <div>
-                  <h3>Beban Pengajuan Cuti per Departemen</h3>
-                  <div class="card-head-sub">Total hari kerja cuti yang diajukan dan disetujui</div>
+              <div class="card">
+                <div class="card-head">
+                  <div>
+                    <h3>Produktivitas Lembur Berdasarkan Metode Presensi</h3>
+                    <div class="card-head-sub">Rata-rata akurasi jarak GPS dan total jam lembur per perangkat</div>
+                  </div>
+                  <button class="btn btn-secondary btn-sm pres-only hidden" onclick="App.showSqlModal('q57_presensi_metode')">Lihat SQL</button>
                 </div>
-                <button class="btn btn-secondary btn-sm pres-only hidden" onclick="App.showSqlModal('q51_cuti_dept')">Lihat SQL</button>
-              </div>
-              <div class="card-body"><div class="chart-box"><canvas id="ch-cuti-dept"></canvas></div></div>
-            </div>
-
-            <div class="card">
-              <div class="card-head">
-                <div>
-                  <h3>Distribusi Beban Tinjauan Penyetuju</h3>
-                  <div class="card-head-sub">Perbandingan persetujuan, penolakan, dan antrean aktif per pejabat</div>
+                <div class="table-wrap">
+                  <table class="sa-table">
+                    <thead><tr><th>Metode Kehadiran</th><th class="num">Jumlah Log</th><th class="num">Rata Radius</th><th class="num">Total Lembur</th></tr></thead>
+                    <tbody id="ana-pres-body"></tbody>
+                  </table>
                 </div>
-                <button class="btn btn-secondary btn-sm pres-only hidden" onclick="App.showSqlModal('q55_approver_bottleneck')">Lihat SQL</button>
               </div>
-              <div class="card-body"><div class="chart-box"><canvas id="ch-approver-load"></canvas></div></div>
             </div>
           </div>
 
-          <div class="grid-2">
-            <div class="card">
-              <div class="card-head">
-                <div>
-                  <h3>Pemantauan Frekuensi Cuti Tinggi</h3>
-                  <div class="card-head-sub">Karyawan dengan minimal 3 kali pengajuan cuti pada periode terpilih</div>
-                </div>
-                <button class="btn btn-secondary btn-sm pres-only hidden" onclick="App.showSqlModal('q52_early_warning')">Lihat SQL</button>
+          <!-- PANEL BARU: STATISTIK, MACHINE LEARNING & PREDIKSI -->
+          <div id="ana-panel-ml" class="hidden">
+            <div class="kpi-grid">
+              <div class="kpi-card">
+                <div class="kpi-title">Proyeksi Payroll Bulan Depan</div>
+                <div id="ml-kpi-net" class="kpi-val">Rp 0</div>
+                <div id="ml-kpi-net-sub" class="kpi-meta">Regresi Linear OLS</div>
               </div>
-              <div class="table-wrap">
-                <table class="sa-table">
-                  <thead><tr><th>Karyawan</th><th>Status</th><th>Divisi</th><th class="num">Frekuensi</th><th class="num">Total Hari</th></tr></thead>
-                  <tbody id="ana-ew-body"></tbody>
-                </table>
+              <div class="kpi-card">
+                <div class="kpi-title">Proyeksi Jam Lembur</div>
+                <div id="ml-kpi-ot" class="kpi-val">0 Jam</div>
+                <div id="ml-kpi-ot-sub" class="kpi-meta">Tren pertumbuhan bulanan</div>
+              </div>
+              <div class="kpi-card">
+                <div class="kpi-title">Klasterisasi K-Means (K = 3)</div>
+                <div id="ml-kpi-sil" class="kpi-val">0.00</div>
+                <div class="kpi-meta">Silhouette Score segmentasi SDM</div>
+              </div>
+              <div class="kpi-card">
+                <div class="kpi-title">Deteksi Anomali Naive Bayes</div>
+                <div id="ml-kpi-nb" class="kpi-val">0%</div>
+                <div id="ml-kpi-nb-sub" class="kpi-meta">Akurasi klasifikasi keterlambatan</div>
               </div>
             </div>
 
-            <div class="card">
-              <div class="card-head">
-                <div>
-                  <h3>Produktivitas Lembur Berdasarkan Metode Presensi</h3>
-                  <div class="card-head-sub">Rata-rata akurasi jarak GPS dan total jam lembur per perangkat</div>
+            <div class="grid-2">
+              <div class="card">
+                <div class="card-head">
+                  <div>
+                    <h3>Proyeksi Pengeluaran Gaji &amp; Lembur (Nov 2026 – Jan 2027)</h3>
+                    <div class="card-head-sub">Aktual 3 bulan (garis tegas) vs prediksi Regresi Linear OLS (garis putus-putus)</div>
+                  </div>
                 </div>
-                <button class="btn btn-secondary btn-sm pres-only hidden" onclick="App.showSqlModal('q57_presensi_metode')">Lihat SQL</button>
+                <div class="card-body"><div class="chart-box"><canvas id="ch-ml-forecast"></canvas></div></div>
               </div>
-              <div class="table-wrap">
-                <table class="sa-table">
-                  <thead><tr><th>Metode Kehadiran</th><th class="num">Jumlah Log</th><th class="num">Rata Radius</th><th class="num">Total Lembur</th></tr></thead>
-                  <tbody id="ana-pres-body"></tbody>
-                </table>
+
+              <div class="card">
+                <div class="card-head">
+                  <div>
+                    <h3>Segmentasi Profil SDM (K-Means Clustering K = 3)</h3>
+                    <div class="card-head-sub">Pemetaan gaji pokok vs rata-rata jam lembur bulanan per karyawan</div>
+                  </div>
+                </div>
+                <div class="card-body"><div class="chart-box"><canvas id="ch-ml-clusters"></canvas></div></div>
+              </div>
+            </div>
+
+            <div class="grid-2">
+              <div class="card">
+                <div class="card-head">
+                  <div>
+                    <h3>Statistik Deskriptif Transaksi 3 Bulan</h3>
+                    <div class="card-head-sub">Ukuran pemusatan dan penyebaran seluruh indikator penggajian &amp; GPS</div>
+                  </div>
+                </div>
+                <div class="table-wrap">
+                  <table class="sa-table">
+                    <thead><tr><th>Indikator</th><th class="num">Mean</th><th class="num">Median</th><th class="num">Std Dev</th><th class="num">Min – Max</th></tr></thead>
+                    <tbody id="ml-desc-body"></tbody>
+                  </table>
+                </div>
+              </div>
+
+              <div class="card">
+                <div class="card-head">
+                  <div>
+                    <h3>Matriks Korelasi Pearson &amp; Komparasi Status</h3>
+                    <div class="card-head-sub">Hubungan statistik antar variabel utama operasional PT. Swabina Gatra</div>
+                  </div>
+                </div>
+                <div class="table-wrap">
+                  <table class="sa-table">
+                    <thead><tr><th>Pasangan Variabel</th><th class="num">Pearson r</th><th>Temuan Bisnis</th></tr></thead>
+                    <tbody id="ml-corr-body"></tbody>
+                  </table>
+                </div>
+              </div>
+            </div>
+
+            <div class="grid-2">
+              <div class="card">
+                <div class="card-head">
+                  <div>
+                    <h3>Hasil Segmentasi K-Means (15 Karyawan)</h3>
+                    <div class="card-head-sub">Pengelompokan otomatis berbasis gaji pokok, jam lembur, dan radius GPS</div>
+                  </div>
+                </div>
+                <div class="table-wrap">
+                  <table class="sa-table">
+                    <thead><tr><th>Klaster</th><th class="num">Pegawai</th><th class="num">Rata Lembur</th><th class="num">Rata Radius</th><th>Strategi HR</th></tr></thead>
+                    <tbody id="ml-cluster-body"></tbody>
+                  </table>
+                </div>
+              </div>
+
+              <div class="card">
+                <div class="card-head">
+                  <div>
+                    <h3>Radar Risiko Burnout &amp; Anomali Presensi (Naive Bayes)</h3>
+                    <div class="card-head-sub">Deteksi dini kelelahan lembur tinggi dan penyimpangan lokasi kerja</div>
+                  </div>
+                </div>
+                <div class="table-wrap">
+                  <table class="sa-table">
+                    <thead><tr><th>Karyawan</th><th>Unit</th><th class="num">Lembur/Bln</th><th class="num">Sisa Cuti</th><th class="num">Skor Risiko</th></tr></thead>
+                    <tbody id="ml-burnout-body"></tbody>
+                  </table>
+                </div>
               </div>
             </div>
           </div>

@@ -64,6 +64,29 @@ def main() -> None:
 
     assert client.get("/api/analytics?dept_filter=OPS-TBN&status_filter=KONTRAK&min_payroll_dept=0", headers=hdr_exec).status_code == 200
 
+    # 3B. Machine Learning, Statistik, Forecasting & RBAC AI Copilot (Dataset Awal 3 Bulan)
+    assert client.get("/api/ml/insights", headers=hdr_ess).status_code == 403
+    assert client.get("/api/ml/insights", headers=hdr_appr).status_code == 403
+    assert client.get("/api/ml/insights", headers=hdr_hrd).status_code == 403
+    ml_res = client.get("/api/ml/insights", headers=hdr_exec)
+    assert ml_res.status_code == 200
+    ml_json = ml_res.json()
+    assert ml_json["forecasting"]["models"]["total_bersih"]["r2"] > 0.95
+    assert len(ml_json["clustering"]["clusters"]) == 3
+    assert ml_json["attendance_burnout"]["accuracy_pct"] == 100.0
+
+    assert client.post("/api/ml/leave-simulate", json={"id_pegawai": "PEG-003", "jenis_cuti": "TAHUNAN", "tgl_mulai": "2026-11-18", "tgl_selesai": "2026-11-19", "total_hari_kerja": 2}, headers=hdr_ess).status_code == 403
+    sim_ess = client.post("/api/ml/leave-simulate", json={"id_pegawai": "PEG-007", "jenis_cuti": "TAHUNAN", "tgl_mulai": "2026-11-18", "tgl_selesai": "2026-11-19", "total_hari_kerja": 2}, headers=hdr_ess)
+    assert sim_ess.status_code == 200 and "kelayakan_pct" in sim_ess.json()
+
+    q_bambang = client.get("/api/approval/queue", headers=hdr_appr).json()
+    assert len(q_bambang["pending"]) > 0 and "ai_advice" in q_bambang["pending"][0]
+
+    cp_ess = client.post("/api/ai/ask", json={"question": "prediksi anggaran payroll bulan depan"}, headers=hdr_ess).json()
+    assert cp_ess["intent"] == "RBAC_SCOPED_PERSONAL"
+    cp_exec = client.post("/api/ai/ask", json={"question": "prediksi anggaran payroll bulan depan"}, headers=hdr_exec).json()
+    assert cp_exec["intent"] == "FORECAST_PAYROLL_ML"
+
     # 4. ESS Submit Cuti + S3 check + Authorized Manager Approval
     bad_sakit = client.post(
         "/api/cuti",
