@@ -9,10 +9,13 @@ from __future__ import annotations
 import datetime as dt
 import math
 import random
+import re
 import sqlite3
+import zlib
 from typing import Any
 
 from db import rows_to_dicts
+from payroll_engine import calculate_slip_figures
 
 
 # ---------------------------------------------------------
@@ -812,21 +815,290 @@ def evaluate_leave_request_ai(
 
 
 # ---------------------------------------------------------
+# 5B. NLP Ekstraksi CV & Skor Kecocokan Kualifikasi (SRS-F-01.3)
+# ---------------------------------------------------------
+def extract_text_from_cv_bytes(raw_bytes: bytes, filename: str = "") -> str:
+    """Ekstrak teks terbaca dari berkas CV (.txt/.pdf/.docx-xml fallback) secara ringan."""
+    if not raw_bytes:
+        return ""
+    ext = filename.lower().rsplit(".", 1)[-1] if "." in filename else ""
+    if ext in ("txt", "md", "csv"):
+        return raw_bytes.decode("utf-8", errors="ignore")
+    texts: list[str] = []
+    # Ekstrak literal string PDF sederhana maupun stream FlateDecode bila tersedia
+    if raw_bytes.startswith(b"%PDF"):
+        for m in re.finditer(rb"stream[\r\n]+(.*?)[\r\n]+endstream", raw_bytes, re.DOTALL):
+            try:
+                dec = zlib.decompress(m.group(1))
+                found = re.findall(rb"[A-Za-z0-9_.,/+ -]{4,}", dec)
+                texts.extend(x.decode("latin1", errors="ignore") for x in found[:400])
+            except Exception:
+                pass
+    plain_runs = re.findall(rb"[A-Za-z0-9_.,/+ -]{4,}", raw_bytes[:200_000])
+    texts.extend(x.decode("utf-8", errors="ignore") for x in plain_runs[:600])
+    return " ".join(texts)
+
+
+def score_cv_against_job(
+    kata_kunci_nlp: str,
+    kualifikasi_wajib: str,
+    cv_text: str,
+    pendidikan: str = "",
+    pengalaman_tahun: int = 0,
+) -> dict[str, Any]:
+    """Hitung kecocokan NLP berbasis ekstraksi token kata kunci, frasa, & bobot pengalaman."""
+    corpus = f"{cv_text} {pendidikan}".lower()
+    corpus_clean = re.sub(r"[^a-z0-9/+ .-]+", " ", corpus)
+    target_tokens = [t.strip().lower() for t in kata_kunci_nlp.split(",") if t.strip()]
+    if not target_tokens:
+        raw_words = re.findall(r"[a-z0-9]{3,}", kualifikasi_wajib.lower())
+        target_tokens = list(dict.fromkeys(raw_words))[:12]
+
+    matched: list[str] = []
+    missing: list[str] = []
+    for kw in target_tokens:
+        pat = r"\b" + re.escape(kw) + r"\b"
+        if re.search(pat, corpus_clean) or kw in corpus_clean:
+            matched.append(kw)
+        else:
+            missing.append(kw)
+
+    n_kw = max(1, len(target_tokens))
+    keyword_ratio = len(matched) / n_kw
+    exp_bonus = min(10.0, float(max(0, pengalaman_tahun)) * 2.5)
+    raw_score = keyword_ratio * 90.0 + exp_bonus
+    skor_pct = round(max(12.0, min(98.5, raw_score)), 1)
+    grade = "SANGAT COCOK" if skor_pct >= 80 else ("POTENSIAL" if skor_pct >= 60 else "PERLU TINJAUAN")
+    return {
+        "skor_nlp_pct": skor_pct,
+        "matched_keywords": matched,
+        "missing_keywords": missing,
+        "grade": grade,
+    }
+
+
+# ---------------------------------------------------------
+# 5C. Prediksi Risiko Turnover Karyawan (SRS-F-06.3)
+# ---------------------------------------------------------
+def predict_turnover_risk(conn: sqlite3.Connection) -> dict[str, Any]:
+    """
+    Model Prediksi Risiko Pengunduran Diri (Turnover Risk) berbasis multi-fitur:
+    - Sisa masa berlaku kontrak PKWT (H-30 warning)
+    - Rasio keterlambatan / anomali GPS
+    - Beban jam lembur bulanan (burnout factor)
+    - Penurunan skor KPI & menipisnya saldo cuti
+    """
+    ref_today = dt.date(2026, 12, 21)
+    rows = rows_to_dicts(
+        conn.execute(
+            """
+            SELECT p.id_pegawai, p.nip, p.nama_lengkap, p.status_karyawan,
+                   j.nama_jabatan, d.kode_departemen, d.nama_departemen,
+                   COALESCE(kc.sisa_kuota, 12) AS sisa_kuota,
+                   ROUND(COALESCE((SELECT AVG(s.total_jam_lembur) FROM tbl_slip_gaji s WHERE s.id_pegawai = p.id_pegawai), 0.0), 1) AS avg_ot,
+                   COALESCE((SELECT COUNT(*) FROM tbl_presensi pr WHERE pr.id_pegawai = p.id_pegawai), 0) AS total_presensi,
+                   COALESCE((SELECT SUM(CASE WHEN pr.status_kehadiran = 'TERLAMBAT' OR pr.jarak_radius_meter > 50.0 THEN 1 ELSE 0 END)
+                             FROM tbl_presensi pr WHERE pr.id_pegawai = p.id_pegawai), 0) AS anomali_cnt,
+                   (SELECT k.skor_akhir FROM tbl_penilaian_kpi k WHERE k.id_pegawai = p.id_pegawai AND k.skor_akhir IS NOT NULL ORDER BY k.periode_kuartal DESC LIMIT 1) AS last_kpi,
+                   (SELECT dp.tgl_berakhir FROM tbl_dokumen_pegawai dp WHERE dp.id_pegawai = p.id_pegawai AND dp.kategori_dokumen = 'KONTRAK_PKWT' ORDER BY dp.tgl_berakhir DESC LIMIT 1) AS tgl_kontrak_habis
+            FROM tbl_pegawai p
+            JOIN tbl_jabatan j ON p.id_jabatan = j.id_jabatan
+            JOIN tbl_departemen d ON j.id_departemen = d.id_departemen
+            LEFT JOIN tbl_kuota_cuti kc ON p.id_pegawai = kc.id_pegawai AND kc.tahun_periode = 2026
+            WHERE p.is_active = 1
+            ORDER BY p.id_pegawai ASC
+            """
+        ).fetchall()
+    )
+
+    predictions: list[dict[str, Any]] = []
+    for r in rows:
+        logit = -2.15
+        drivers: list[str] = []
+
+        avg_ot = float(r["avg_ot"] or 0.0)
+        if avg_ot >= 12.0:
+            logit += 1.05
+            drivers.append(f"Lembur tinggi ({avg_ot:.1f} jam/bln)")
+        elif avg_ot >= 8.0:
+            logit += 0.35
+
+        tot_pr = int(r["total_presensi"] or 0)
+        anom = int(r["anomali_cnt"] or 0)
+        anom_ratio = (anom / tot_pr) if tot_pr > 0 else 0.0
+        if anom_ratio >= 0.45:
+            logit += 1.2
+            drivers.append(f"Rasio anomali presensi {round(anom_ratio * 100)}%")
+        elif anom > 0:
+            logit += 0.4
+
+        last_kpi = r["last_kpi"]
+        if last_kpi is not None and float(last_kpi) < 75.0:
+            logit += 1.15
+            drivers.append(f"Skor KPI terakhir {float(last_kpi):.1f} (< 75)")
+
+        sisa = int(r["sisa_kuota"] or 12)
+        if sisa <= 5:
+            logit += 0.55
+            drivers.append(f"Saldo cuti menipis ({sisa} hari)")
+
+        days_left = None
+        if r["status_karyawan"] == "KONTRAK" and r["tgl_kontrak_habis"]:
+            try:
+                end_d = dt.date.fromisoformat(str(r["tgl_kontrak_habis"])[:10])
+                days_left = (end_d - ref_today).days
+                if days_left <= 30:
+                    logit += 1.35
+                    drivers.append(f"Kontrak PKWT habis dalam {days_left} hari")
+                elif days_left <= 90:
+                    logit += 0.45
+            except ValueError:
+                pass
+        elif r["status_karyawan"] == "KONTRAK":
+            logit += 0.35
+
+        prob = 1.0 / (1.0 + math.exp(-logit))
+        risk_pct = round(max(4.0, min(95.0, prob * 100.0)), 1)
+        level = "TINGGI" if risk_pct >= 60.0 else ("SEDANG" if risk_pct >= 32.0 else "RENDAH")
+        if not drivers:
+            drivers.append("Stabilitas kehadiran, kuota cuti, & kinerja terjaga")
+        predictions.append(
+            {
+                "id_pegawai": r["id_pegawai"],
+                "nip": r["nip"],
+                "nama_lengkap": r["nama_lengkap"],
+                "status_karyawan": r["status_karyawan"],
+                "kode_departemen": r["kode_departemen"],
+                "nama_departemen": r["nama_departemen"],
+                "avg_ot": avg_ot,
+                "last_kpi": round(float(last_kpi), 1) if last_kpi is not None else None,
+                "days_to_contract_end": days_left,
+                "turnover_risk_pct": risk_pct,
+                "risk_level": level,
+                "drivers": drivers,
+            }
+        )
+
+    predictions.sort(key=lambda x: x["turnover_risk_pct"], reverse=True)
+    high_cnt = sum(1 for x in predictions if x["risk_level"] == "TINGGI")
+    med_cnt = sum(1 for x in predictions if x["risk_level"] == "SEDANG")
+    avg_risk = round(sum(x["turnover_risk_pct"] for x in predictions) / max(1, len(predictions)), 1)
+    return {
+        "model_name": "Multi-Factor Logistic Retention Classifier",
+        "avg_turnover_risk_pct": avg_risk,
+        "high_risk_count": high_cnt,
+        "medium_risk_count": med_cnt,
+        "employees": predictions,
+    }
+
+
+# ---------------------------------------------------------
+# 5D. DSS What-If Simulator Penambahan Kuota Personel (SRS-F-06.2)
+# ---------------------------------------------------------
+def simulate_whatif_headcount(
+    conn: sqlite3.Connection,
+    kode_departemen: str,
+    status_karyawan: str,
+    jumlah_personel: int,
+    est_jam_lembur: float,
+) -> dict[str, Any]:
+    """Hitung proyeksi dampak anggaran payroll & PPh 21 jika menambah kuota personel."""
+    dept = conn.execute(
+        "SELECT id_departemen, kode_departemen, nama_departemen, anggaran_tahunan FROM tbl_departemen WHERE kode_departemen = ?",
+        (kode_departemen,),
+    ).fetchone()
+    if not dept:
+        dept = conn.execute(
+            "SELECT id_departemen, kode_departemen, nama_departemen, anggaran_tahunan FROM tbl_departemen ORDER BY id_departemen LIMIT 1"
+        ).fetchone()
+
+    jab = conn.execute(
+        """
+        SELECT j.nama_jabatan, j.gaji_pokok_standar, j.tunjangan_jabatan
+        FROM tbl_jabatan j
+        WHERE j.id_departemen = ?
+        ORDER BY j.level_eselon DESC
+        LIMIT 1
+        """,
+        (dept["id_departemen"],),
+    ).fetchone()
+    gapok_unit = float(jab["gaji_pokok_standar"]) if jab else 5_500_000.0
+    tunj_unit = float(jab["tunjangan_jabatan"]) if jab else 850_000.0
+    if status_karyawan == "KONTRAK":
+        gapok_unit = round(gapok_unit * 0.92, -3)
+
+    ptkp = "TK/0" if status_karyawan == "KONTRAK" else "K/1"
+    per_emp = calculate_slip_figures(gapok_unit, tunj_unit, est_jam_lembur, ptkp)
+
+    # Baseline biaya aktual bulan terakhir (Oktober 2026)
+    base_all = conn.execute(
+        "SELECT COALESCE(SUM(gaji_bruto), 0) AS bruto, COALESCE(SUM(gaji_bersih), 0) AS bersih FROM tbl_slip_gaji WHERE periode_bulan = '2026-10'"
+    ).fetchone()
+    base_dept = conn.execute(
+        """
+        SELECT COALESCE(SUM(s.gaji_bruto), 0) AS bruto
+        FROM tbl_slip_gaji s
+        JOIN tbl_pegawai p ON s.id_pegawai = p.id_pegawai
+        JOIN tbl_jabatan j ON p.id_jabatan = j.id_jabatan
+        WHERE j.id_departemen = ? AND s.periode_bulan = '2026-10'
+        """,
+        (dept["id_departemen"],),
+    ).fetchone()
+
+    add_bruto_m = round(per_emp["gaji_bruto"] * jumlah_personel)
+    add_bersih_m = round(per_emp["gaji_bersih"] * jumlah_personel)
+    add_bpjs_m = round(per_emp["potongan_bpjs"] * jumlah_personel)
+    add_pph_m = round(per_emp["potongan_pph21_ter"] * jumlah_personel)
+    add_bruto_y = add_bruto_m * 12
+
+    baseline_all_bruto = float(base_all["bruto"] or 1.0)
+    baseline_dept_bruto = float(base_dept["bruto"] or 0.0)
+    dept_annual_budget = float(dept["anggaran_tahunan"] or 1.0)
+
+    return {
+        "kode_departemen": dept["kode_departemen"],
+        "nama_departemen": dept["nama_departemen"],
+        "posisi_acuan": jab["nama_jabatan"] if jab else "Staf Operasional",
+        "status_karyawan": status_karyawan,
+        "jumlah_personel_baru": jumlah_personel,
+        "est_jam_lembur": est_jam_lembur,
+        "per_person_monthly": {
+            "gaji_pokok": gapok_unit,
+            "tunjangan": tunj_unit,
+            **per_emp,
+        },
+        "baseline_monthly_company_bruto": baseline_all_bruto,
+        "baseline_monthly_dept_bruto": baseline_dept_bruto,
+        "tambahan_bulanan_bruto": float(add_bruto_m),
+        "tambahan_bulanan_bersih": float(add_bersih_m),
+        "tambahan_bpjs_bulanan": float(add_bpjs_m),
+        "tambahan_pph21_bulanan": float(add_pph_m),
+        "tambahan_tahunan_bruto": float(add_bruto_y),
+        "proyeksi_total_company_bruto": baseline_all_bruto + add_bruto_m,
+        "kenaikan_payroll_pct": round((add_bruto_m / max(1.0, baseline_all_bruto)) * 100.0, 2),
+        "rasio_terhadap_anggaran_dept_pct": round(((baseline_dept_bruto * 12 + add_bruto_y) / max(1.0, dept_annual_budget)) * 100.0, 1),
+        "anggaran_tahunan_dept": dept_annual_budget,
+    }
+
+
+# ---------------------------------------------------------
 # 6. Bundel Lengkap ML Insights untuk Eksekutif & AI Copilot
 # ---------------------------------------------------------
 def build_ml_insights_bundle(
     conn: sqlite3.Connection, dept_filter: str = "ALL", status_filter: str = "ALL"
 ) -> dict[str, Any]:
-    """Kumpulkan seluruh hasil statistik, regresi, K-Means, dan Naive Bayes dalam 1 payload."""
+    """Kumpulkan seluruh hasil statistik, regresi, K-Means, Naive Bayes, & Turnover Risk dalam 1 payload."""
     stats = compute_descriptive_stats(conn, dept_filter, status_filter)
     forecast = forecast_payroll_overtime(conn, horizon=3, dept_filter=dept_filter, status_filter=status_filter)
     clusters = cluster_employees_kmeans(conn, k=3)
     attendance = analyze_attendance_and_burnout(conn)
+    turnover = predict_turnover_risk(conn)
     return {
         "descriptive_stats": stats,
         "forecasting": forecast,
         "clustering": clusters,
         "attendance_burnout": attendance,
+        "turnover_risk": turnover,
     }
 
 
@@ -1029,6 +1301,128 @@ def answer_hr_copilot(conn: sqlite3.Connection, actor: dict[str, Any], question:
                 {"label": "Kesiapan Cuti H+7", "value": f"{sim['kelayakan_pct']}%"},
             ],
             "followups": ["Berapa gaji bersih & upah lembur terakhir saya?", "Bagaimana catatan presensi terakhir saya?"],
+        }
+
+    # 3B. Tanya Turnover Risk / Retensi / Kontrak PKWT
+    if any(w in q for w in ("turnover", "resign", "retensi", "kontrak", "pkwt")):
+        if not (perms.get("can_view_analytics") or perms.get("can_manage_employees")):
+            return {
+                "intent": "RBAC_SCOPED_DENIED",
+                "model_used": "RBAC Policy Guard",
+                "rbac_scope": role,
+                "answer": "Analisis prediksi **Turnover Risk** dan pengawasan masa kontrak PKWT perusahaan hanya dapat diakses oleh **HRD** dan **Direksi**.",
+                "highlights": [{"label": "Peran Anda", "value": role}],
+                "followups": ["Bagaimana skor KPI saya?", "Berapa sisa kuota cuti tahunan saya?"],
+            }
+        tr = predict_turnover_risk(conn)
+        top_tr = tr["employees"][:3]
+        exp_30 = [x for x in tr["employees"] if x["days_to_contract_end"] is not None and x["days_to_contract_end"] <= 30]
+        return {
+            "intent": "TURNOVER_RISK_ML",
+            "model_used": tr["model_name"],
+            "rbac_scope": role,
+            "answer": (
+                f"Model **Turnover Risk** memindai 15 pegawai aktif dengan rata-rata risiko **`{tr['avg_turnover_risk_pct']}%`** "
+                f"(`{tr['high_risk_count']}` risiko TINGGI, `{len(exp_30)}` kontrak PKWT berakhir <= 30 hari):\n"
+                + "\n".join(
+                    f"- **{x['nama_lengkap'].split(',')[0]}** ({x['status_karyawan']}): Risiko **{x['turnover_risk_pct']}%** (`{x['risk_level']}`) — {', '.join(x['drivers'])}"
+                    for x in top_tr
+                )
+            ),
+            "highlights": [
+                {"label": "Rata-rata Risiko Turnover", "value": f"{tr['avg_turnover_risk_pct']}%"},
+                {"label": "Risiko Tinggi", "value": f"{tr['high_risk_count']} Pegawai"},
+                {"label": "PKWT H-30", "value": f"{len(exp_30)} Kontrak"},
+            ],
+            "followups": ["Berapa prediksi biaya gaji November 2026?", "Siapa karyawan yang perlu pelatihan KPI?"],
+        }
+
+    # 3C. Tanya Penilaian Kinerja KPI & Pelatihan
+    if any(w in q for w in ("kpi", "kinerja", "pelatihan", "training", "evaluasi")):
+        if perms.get("can_view_analytics") or perms.get("can_manage_employees"):
+            low_trn = rows_to_dicts(
+                conn.execute(
+                    """
+                    SELECT t.judul_program, t.prioritas, t.status_pelatihan, p.nama_lengkap, k.skor_akhir
+                    FROM tbl_rekomendasi_pelatihan t
+                    JOIN tbl_pegawai p ON t.id_pegawai = p.id_pegawai
+                    JOIN tbl_penilaian_kpi k ON t.id_kpi = k.id_kpi
+                    ORDER BY k.skor_akhir ASC LIMIT 4
+                    """
+                ).fetchall()
+            )
+            return {
+                "intent": "KPI_TRAINING_SUMMARY",
+                "model_used": "KPI Evaluation & Rule <<extend>> UC-12 Engine",
+                "rbac_scope": role,
+                "answer": (
+                    f"Sistem mendeteksi **`{len(low_trn)}` rekomendasi pelatihan aktif** dari aturan otomatis (`skor KPI < 75`):\n"
+                    + "\n".join(
+                        f"- **{x['nama_lengkap'].split(',')[0]}** (Skor `{x['skor_akhir']}`): `{x['judul_program']}` [{x['status_pelatihan']}]"
+                        for x in low_trn
+                    )
+                ),
+                "highlights": [{"label": "Pelatihan Dipicu UC-12", "value": f"{len(low_trn)} Program"}],
+                "followups": ["Bagaimana pipeline rekrutmen & NLP CV saat ini?"],
+            }
+        my_kpi = conn.execute(
+            "SELECT periode_kuartal, target_indikator, skor_akhir, kategori_performa, status_kpi FROM tbl_penilaian_kpi WHERE id_pegawai = ? ORDER BY periode_kuartal DESC LIMIT 1",
+            (pid,),
+        ).fetchone()
+        my_trn = conn.execute(
+            "SELECT COUNT(*) FROM tbl_rekomendasi_pelatihan WHERE id_pegawai = ?",
+            (pid,),
+        ).fetchone()[0]
+        return {
+            "intent": "KPI_PERSONAL_BRIEF",
+            "model_used": "Personal KPI Advisor (RBAC-Scoped)",
+            "rbac_scope": role,
+            "answer": (
+                f"Status KPI terbaru **{nama_short}** ({my_kpi['periode_kuartal'] if my_kpi else '-'}): `{my_kpi['status_kpi'] if my_kpi else 'BELUM ADA'}` "
+                f"(Target: {my_kpi['target_indikator'] if my_kpi else '-'}). Rekomendasi pelatihan aktif Anda: **`{my_trn}` program**."
+            ),
+            "highlights": [
+                {"label": "Status KPI", "value": my_kpi["status_kpi"] if my_kpi else "-"},
+                {"label": "Pelatihan Saya", "value": str(my_trn)},
+            ],
+            "followups": ["Bagaimana kesiapan AI jika saya ajukan cuti minggu depan?"],
+        }
+
+    # 3D. Tanya Rekrutmen & NLP CV Matching
+    if any(w in q for w in ("rekrut", "lowongan", "kandidat", "pelamar", "nlp")):
+        if not (perms.get("can_view_recruitment")):
+            open_cnt = int(conn.execute("SELECT COUNT(*) FROM tbl_lowongan WHERE status_lowongan = 'OPEN'").fetchone()[0])
+            return {
+                "intent": "RBAC_SCOPED_RECRUITMENT",
+                "model_used": "RBAC Policy Guard",
+                "rbac_scope": role,
+                "answer": f"Data pelamar & skor NLP CV bersifat rahasia bagi **HRD** dan **Direksi**. Saat ini tersedia **{open_cnt} lowongan terbuka** di portal karir PT. Swabina Gatra.",
+                "highlights": [{"label": "Lowongan Terbuka", "value": f"{open_cnt} Posisi"}],
+                "followups": ["Bagaimana status KPI pribadi saya?"],
+            }
+        top_cand = rows_to_dicts(
+            conn.execute(
+                """
+                SELECT pl.nama_pelamar, pl.skor_nlp_pct, pl.tahap_seleksi, lw.judul_posisi
+                FROM tbl_pelamar pl
+                JOIN tbl_lowongan lw ON pl.id_lowongan = lw.id_lowongan
+                ORDER BY pl.skor_nlp_pct DESC LIMIT 3
+                """
+            ).fetchall()
+        )
+        return {
+            "intent": "RECRUITMENT_NLP_BRIEF",
+            "model_used": "NLP Keyword & CV Qualification Matcher (SRS-F-01.3)",
+            "rbac_scope": role,
+            "answer": (
+                "Kandidat teratas hasil pemeringkatan **NLP CV Matching**:\n"
+                + "\n".join(
+                    f"- **{c['nama_pelamar']}** ({c['judul_posisi']}): Kecocokan NLP **`{c['skor_nlp_pct']}%`** (`{c['tahap_seleksi']}`)"
+                    for c in top_cand
+                )
+            ),
+            "highlights": [{"label": "Skor NLP Tertinggi", "value": f"{top_cand[0]['skor_nlp_pct']}%" if top_cand else "-"}],
+            "followups": ["Siapa karyawan dengan risiko turnover tertinggi?"],
         }
 
     # 4. Default / Gaji Pribadi / Presensi / Ringkasan Umum sesuai RBAC

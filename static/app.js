@@ -12,12 +12,14 @@ const App = (() => {
 
   const VIEW_NAMES = {
     home: "Beranda",
-    karyawan: "Direktori Karyawan",
-    cuti: "Cuti & Izin",
-    persetujuan: "Persetujuan Cuti",
+    rekrutmen: "Rekrutmen & NLP",
+    karyawan: "Direktori & Dokumen",
+    cuti: "Cuti & Lembur",
+    persetujuan: "Persetujuan Cuti & Lembur",
     presensi: "Presensi & GPS",
+    kpi: "Kinerja (KPI) & Pelatihan",
     payroll: "Penggajian & Slip",
-    analitik: "Laporan Eksekutif",
+    analitik: "Laporan Eksekutif & DSS",
     keamanan: "Aktivitas & Keamanan",
   };
 
@@ -39,9 +41,22 @@ const App = (() => {
     CHECKIN_PRESENSI: { label: "Catat Kehadiran GPS", tone: "info" },
     GENERATE_PAYROLL: { label: "Proses Payroll Bulanan", tone: "ok" },
     DISBURSE_PAYROLL: { label: "Pencairan Transfer Gaji", tone: "ok" },
+    EXPORT_BANK_BATCH: { label: "Ekspor Transfer Bank", tone: "ok" },
     CREATE_PEGAWAI: { label: "Karyawan Baru Ditambahkan", tone: "ok" },
     UPDATE_PEGAWAI: { label: "Profil Karyawan Diperbarui", tone: "info" },
     TOGGLE_ACTIVE_PEGAWAI: { label: "Perubahan Status Aktif", tone: "warn" },
+    CREATE_LOWONGAN: { label: "Lowongan Kerja Baru", tone: "info" },
+    APPLY_NLP_CANDIDATE: { label: "Pelamar Baru (NLP)", tone: "info" },
+    UPDATE_SELEKSI_PELAMAR: { label: "Tahap Seleksi Kandidat", tone: "ok" },
+    UPLOAD_DOC_AES256: { label: "Arsip Dokumen AES-256", tone: "ok" },
+    SUBMIT_LEMBUR: { label: "Pengajuan Lembur", tone: "info" },
+    APPROVED_LEMBUR: { label: "Lembur Disetujui", tone: "ok" },
+    REJECTED_LEMBUR: { label: "Lembur Ditolak", tone: "err" },
+    CANCEL_LEMBUR: { label: "Lembur Dibatalkan", tone: "warn" },
+    SET_KPI_TARGET: { label: "Penetapan Target KPI", tone: "info" },
+    SELF_ASSESS_KPI: { label: "Self-Assessment KPI", tone: "info" },
+    EVALUATE_KPI: { label: "Evaluasi KPI Atasan", tone: "ok" },
+    UPDATE_TRAINING: { label: "Pembaruan Pelatihan", tone: "ok" },
   };
 
   const state = {
@@ -103,6 +118,23 @@ const App = (() => {
       TEPAT_WAKTU: ["Tepat Waktu", "badge-ok"],
       LEMBUR_SAH: ["Lembur Terverifikasi", "badge-ok"],
       TETAP: ["Tetap", "badge-ok"],
+      OPEN: ["Terbuka", "badge-ok"],
+      HIRED: ["Diterima (Hired)", "badge-ok"],
+      OFFERED: ["Penawaran Kerja", "badge-ok"],
+      EVALUATED: ["Selesai Dinilai", "badge-ok"],
+      COMPLETED: ["Selesai Pelatihan", "badge-ok"],
+      SANGAT_BAIK: ["Sangat Baik", "badge-ok"],
+      BAIK: ["Baik", "badge-info"],
+      SCREENING_NLP: ["Lolos Screening NLP", "badge-info"],
+      INTERVIEW_SCHEDULED: ["Jadwal Wawancara", "badge-warn"],
+      SELF_ASSESSED: ["Menunggu Nilai Atasan", "badge-warn"],
+      TARGET_SET: ["Isi Self-Assessment", "badge-info"],
+      SCHEDULED: ["Terjadwal Pelatihan", "badge-info"],
+      RECOMMENDED: ["Direkomendasikan", "badge-warn"],
+      CUKUP: ["Cukup (<75 Pelatihan)", "badge-warn"],
+      PERLU_PEMBINAAN: ["Perlu Pembinaan", "badge-err"],
+      SUBMITTED: ["Berkas Masuk", "badge-muted"],
+      CLOSED: ["Ditutup", "badge-muted"],
       PENDING_APPROVAL: ["Menunggu Persetujuan", "badge-warn"],
       PENDING_BANK: ["Proses Transfer Bank", "badge-warn"],
       PENDING: ["Menunggu", "badge-warn"],
@@ -249,9 +281,10 @@ const App = (() => {
   async function refreshOverview() {
     const explicitId = state.actor?.id_pegawai || sessionStorage.getItem("swabina_actor_id") || "PEG-003";
     state.overview = await api(`/api/overview?actor_id=${encodeURIComponent(explicitId)}`);
-    document.getElementById("nav-pending-count").textContent = state.overview.badges.pending_cuti;
+    document.getElementById("nav-pending-count").textContent =
+      state.overview.badges.pending_total_approval ?? state.overview.badges.pending_cuti;
     document.getElementById("pres-db-stats").textContent =
-      `${state.overview.db_stats.total_tables} Tabel | ${state.overview.db_stats.total_rows} Baris`;
+      `${state.overview.db_stats.core_tables || 11} Inti + ${state.overview.db_stats.ext_tables || 0} SRS (${state.overview.db_stats.total_rows} Baris)`;
 
     const sw = document.getElementById("topbar-actor-switch");
     sw.innerHTML = state.overview.actors
@@ -295,6 +328,10 @@ const App = (() => {
     document.getElementById("emp-readonly-chip").classList.toggle("hidden", p.can_manage_employees || !p.can_view_directory);
     document.getElementById("btn-run-payroll").classList.toggle("hidden", !p.can_run_payroll);
     document.getElementById("pay-tab-kontrak").classList.toggle("hidden", !p.can_view_all_payroll);
+    document.getElementById("btn-pay-bank-csv")?.classList.toggle("hidden", !p.can_export_bank);
+    document.getElementById("btn-pay-journal")?.classList.toggle("hidden", !p.can_view_all_payroll);
+    document.getElementById("btn-add-job")?.classList.toggle("hidden", !p.can_manage_recruitment);
+    document.getElementById("btn-add-kpi-target")?.classList.toggle("hidden", !p.can_manage_kpi_targets);
 
     document.getElementById("pay-heading").textContent = p.can_view_all_payroll
       ? "Penggajian & Slip Gaji"
@@ -349,10 +386,18 @@ const App = (() => {
     hideBanner();
 
     if (viewKey === "home") await loadHomeView();
+    if (viewKey === "rekrutmen") await SrsUI.loadRekrutmenView();
     if (viewKey === "karyawan") await loadKaryawanView();
-    if (viewKey === "cuti") await loadCutiView(state.actor?.id_pegawai || "PEG-003");
-    if (viewKey === "persetujuan") await loadPersetujuanView();
+    if (viewKey === "cuti") {
+      await loadCutiView(state.actor?.id_pegawai || "PEG-003");
+      await SrsUI.loadLemburList();
+    }
+    if (viewKey === "persetujuan") {
+      await loadPersetujuanView();
+      await SrsUI.loadLemburQueue();
+    }
     if (viewKey === "presensi") await loadPresensiView();
+    if (viewKey === "kpi") await SrsUI.loadKpiView();
     if (viewKey === "payroll") await loadPayrollView();
     if (viewKey === "analitik") await loadAnalitikView();
     if (viewKey === "keamanan") await loadKeamananView();
@@ -363,6 +408,10 @@ const App = (() => {
   // =========================================================
   async function loadHomeView() {
     await refreshOverview();
+    const srsAlert = document.getElementById("home-srs-alert");
+    if (srsAlert && window.SrsUI) {
+      SrsUI.renderHomeSrsAlert(srsAlert);
+    }
     const a = state.actor;
     const p = perms();
     const hr = new Date().getHours();
@@ -490,7 +539,23 @@ const App = (() => {
   // VIEW 2: DIREKTORI KARYAWAN + DRAWER
   // =========================================================
   async function loadKaryawanView() {
-    state.master = await api("/api/master/bootstrap");
+    const [masterRes, alertRes] = await Promise.all([
+      api("/api/master/bootstrap"),
+      api("/api/master/contract-alerts"),
+    ]);
+    state.master = masterRes;
+    const alertBanner = document.getElementById("emp-contract-alert-banner");
+    if (alertBanner) {
+      if (alertRes.urgent_count > 0) {
+        const listTxt = alertRes.urgent_alerts
+          .map((a) => `<strong>${esc(a.nama_lengkap.split(",")[0])}</strong> (${a.days_remaining} hr, habis ${esc(a.tgl_berakhir)})`)
+          .join(" &bull; ");
+        alertBanner.classList.remove("hidden");
+        alertBanner.innerHTML = `<div><strong>Peringatan Kontrak PKWT H-30 (${alertRes.urgent_count} Karyawan):</strong> ${listTxt}. Segera evaluasi perpanjangan di Arsip Dokumen.</div>`;
+      } else {
+        alertBanner.classList.add("hidden");
+      }
+    }
     document.getElementById("dept-strip").innerHTML = state.master.departemen
       .map((d) => {
         const count = state.master.pegawai.filter((p) => p.kode_departemen === d.kode_departemen && Number(p.is_active) === 1).length;
@@ -542,14 +607,15 @@ const App = (() => {
           <td class="num">${rp(p.gaji_pokok)}</td>
           <td class="num">${p.sisa_kuota ?? 12} / ${p.total_hak_tahunan ?? 12} hr</td>
           <td class="num">
-            ${
-              perms().can_manage_employees
-                ? `<div class="btn-row" style="justify-content:flex-end;">
-                    <button class="btn btn-secondary btn-sm" onclick="App.openPegawaiDrawer('${esc(p.id_pegawai)}')">Ubah</button>
-                    <button class="btn btn-secondary btn-sm" onclick="App.togglePegawaiStatus('${esc(p.id_pegawai)}')">${aktif ? "Nonaktifkan" : "Aktifkan"}</button>
-                   </div>`
-                : `<span class="badge badge-muted">${aktif ? "Aktif" : "Nonaktif"}</span>`
-            }
+            <div class="btn-row" style="justify-content:flex-end;">
+              <button class="btn btn-secondary btn-sm" onclick="SrsUI.openIdCardDrawer('${esc(p.id_pegawai)}')">ID Card QR</button>
+              ${
+                perms().can_manage_employees
+                  ? `<button class="btn btn-secondary btn-sm" onclick="App.openPegawaiDrawer('${esc(p.id_pegawai)}')">Ubah</button>
+                     <button class="btn btn-secondary btn-sm" onclick="App.togglePegawaiStatus('${esc(p.id_pegawai)}')">${aktif ? "Nonaktifkan" : "Aktifkan"}</button>`
+                  : ""
+              }
+            </div>
           </td>
         </tr>`;
       })
@@ -1063,6 +1129,7 @@ const App = (() => {
     state.apprTab = tab;
     document.querySelectorAll("[data-appr-tab]").forEach((b) => b.classList.toggle("active", b.dataset.apprTab === tab));
     document.getElementById("appr-pending-wrap").classList.toggle("hidden", tab !== "pending");
+    document.getElementById("appr-lembur-wrap")?.classList.toggle("hidden", tab !== "lembur");
     document.getElementById("appr-history-wrap").classList.toggle("hidden", tab !== "history");
   }
 
@@ -1450,8 +1517,12 @@ const App = (() => {
     document.querySelectorAll("[data-ana-tab]").forEach((b) => b.classList.toggle("active", b.dataset.anaTab === tab));
     document.getElementById("ana-panel-bi").classList.toggle("hidden", tab !== "bi");
     document.getElementById("ana-panel-ml").classList.toggle("hidden", tab !== "ml");
+    document.getElementById("ana-panel-whatif")?.classList.toggle("hidden", tab !== "whatif");
     if (tab === "ml" && state.mlData) {
       renderMlInsights();
+    }
+    if (tab === "whatif" && window.SrsUI) {
+      SrsUI.ensureDefaultWhatIf();
     }
   }
 
@@ -1596,6 +1667,10 @@ const App = (() => {
       </tr>`
       )
       .join("");
+
+    if (window.SrsUI && ml.turnover_risk) {
+      SrsUI.renderTurnoverTable(ml.turnover_risk);
+    }
 
     if (typeof Chart === "undefined") return;
     const upsert = (id, cfg) => {
@@ -1958,6 +2033,7 @@ const App = (() => {
       document.getElementById("payslip-modal").classList.add("hidden");
       document.getElementById("payroll-gen-modal").classList.add("hidden");
       document.getElementById("sql-modal").classList.add("hidden");
+      document.getElementById("career-modal")?.classList.add("hidden");
     }
   });
 
@@ -1970,6 +2046,20 @@ const App = (() => {
   });
 
   return {
+    api,
+    esc,
+    rp,
+    avatarHtml,
+    statusBadge,
+    toast,
+    perms,
+    getActor: () => state.actor,
+    getOverview: () => state.overview,
+    getPayrollPeriod: () => document.getElementById("payroll-period-select")?.value || "2026-10",
+    refreshOverview,
+    loadHomeView,
+    loadPersetujuanView,
+    loadAnalitikView,
     toggleAuthPass,
     handleLogin,
     quickLogin,

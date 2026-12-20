@@ -18,6 +18,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 from db import (
+    ALL_TABLES,
     APP_DIR,
     TABLE_ORDER,
     UPLOADS_DIR,
@@ -35,6 +36,19 @@ from ml_engine import (
     forecast_payroll_overtime,
 )
 from queries import STATIC_QUERIES, run_all_analytics, run_named_query
+from rbac_utils import (
+    DEMO_SSO_PASSWORD,
+    client_ip as _client_ip,
+    compute_permissions,
+    has_subordinates_or_pending,
+    next_id as _next_id,
+    raise_api as _raise_api,
+    require_perm as _require_perm,
+    resolve_actor as _resolve_actor,
+    resolve_rbac_role,
+    verify_sso_password,
+)
+from srs_router import srs_router
 
 STATIC_DIR = APP_DIR / "static"
 if not STATIC_DIR.exists():
@@ -42,13 +56,13 @@ if not STATIC_DIR.exists():
 
 app = FastAPI(
     title="SI-HRM PT. Swabina Gatra",
-    description="Prototype Aplikasi Enterprise Basis Data 3NF & Analytics SQL (Tubes RSI)",
-    version="1.0.0",
+    description="Sistem Informasi SDM Terintegrasi Penuh (6 Fitur SRS, Basis Data 3NF, ML/AI & RBAC 4 Peran)",
+    version="2.0.0",
 )
+app.include_router(srs_router)
 
 # Pelacakan gagal login sementara di memori untuk simulasi lockout 15 menit (UI-01)
 FAILED_LOGIN_TRACKER: dict[str, dict[str, Any]] = {}
-DEMO_SSO_PASSWORD = "Swabina@2026"
 
 SITE_COORDS = {
     "DEPT-01": {"nama": "Kantor Pusat Gresik", "lat": -7.165410, "lon": 112.651200},
@@ -57,152 +71,6 @@ SITE_COORDS = {
     "DEPT-04": {"nama": "Kantor Pusat Gresik", "lat": -7.165410, "lon": 112.651200},
     "DEPT-05": {"nama": "Kantor Pusat Gresik", "lat": -7.165410, "lon": 112.651200},
 }
-
-
-def resolve_rbac_role(pegawai: dict[str, Any]) -> str:
-    """Petakan jabatan/atribut pegawai ke salah satu dari 4 RBAC Role DPPL."""
-    pid = pegawai["id_pegawai"]
-    kode_jab = pegawai.get("kode_jabatan", "")
-    eselon = int(pegawai.get("level_eselon", 5))
-    if pid in ("PEG-001", "PEG-003") and eselon <= 2:
-        return "ROLE_EXECUTIVE"
-    if kode_jab in ("SPV-HRD", "STF-FIN") or pid in ("PEG-004", "PEG-006", "PEG-013"):
-        return "ROLE_HRD_PAYROLL"
-    if eselon <= 3:
-        return "ROLE_APPROVER"
-    return "ROLE_ESS"
-
-
-def compute_permissions(role: str, has_subordinates: bool) -> dict[str, Any]:
-    """Bangun matriks hak akses konsisten berdasarkan Use Case, DPPL, & Dialogue Chart."""
-    if role == "ROLE_EXECUTIVE":
-        return {
-            "views": ["home", "karyawan", "cuti", "persetujuan", "presensi", "payroll", "analitik", "keamanan"],
-            "can_view_directory": True,
-            "can_manage_employees": False,  # Pemisahan tugas: CRUD master dikelola HRD
-            "can_view_all_cuti": True,
-            "can_approve_cuti": True,
-            "can_view_all_presensi": True,
-            "can_view_all_payroll": True,
-            "can_run_payroll": False,  # Pemisahan tugas: eksekusi batch dikelola HRD & Payroll
-            "can_view_analytics": True,
-            "can_view_audit_logs": True,
-        }
-    if role == "ROLE_HRD_PAYROLL":
-        views = ["home", "karyawan", "cuti"]
-        if has_subordinates:
-            views.append("persetujuan")
-        views.extend(["presensi", "payroll", "keamanan"])
-        return {
-            "views": views,
-            "can_view_directory": True,
-            "can_manage_employees": True,
-            "can_view_all_cuti": True,
-            "can_approve_cuti": has_subordinates,
-            "can_view_all_presensi": True,
-            "can_view_all_payroll": True,
-            "can_run_payroll": True,
-            "can_view_analytics": False,
-            "can_view_audit_logs": True,
-        }
-    if role == "ROLE_APPROVER":
-        return {
-            "views": ["home", "cuti", "persetujuan", "presensi", "payroll"],
-            "can_view_directory": False,
-            "can_manage_employees": False,
-            "can_view_all_cuti": False,
-            "can_approve_cuti": True,
-            "can_view_all_presensi": False,
-            "can_view_all_payroll": False,
-            "can_run_payroll": False,
-            "can_view_analytics": False,
-            "can_view_audit_logs": False,
-        }
-    # ROLE_ESS: Karyawan Operasional (akses pribadi mandiri saja)
-    return {
-        "views": ["home", "cuti", "presensi", "payroll"],
-        "can_view_directory": False,
-        "can_manage_employees": False,
-        "can_view_all_cuti": False,
-        "can_approve_cuti": False,
-        "can_view_all_presensi": False,
-        "can_view_all_payroll": False,
-        "can_run_payroll": False,
-        "can_view_analytics": False,
-        "can_view_audit_logs": False,
-    }
-
-
-def _resolve_actor(
-    conn: sqlite3.Connection, request: Request, explicit_actor_id: str | None = None
-) -> dict[str, Any]:
-    """Ambil profil aktor aktif & hak akses RBAC dari header X-Actor-Id."""
-    actor_id = (
-        request.headers.get("X-Actor-Id")
-        or explicit_actor_id
-        or "PEG-003"
-    ).strip()
-    row = conn.execute(
-        """
-        SELECT p.*, j.kode_jabatan, j.nama_jabatan, j.level_eselon,
-               d.id_departemen, d.kode_departemen, d.nama_departemen
-        FROM tbl_pegawai p
-        JOIN tbl_jabatan j ON p.id_jabatan = j.id_jabatan
-        JOIN tbl_departemen d ON j.id_departemen = d.id_departemen
-        WHERE p.id_pegawai = ?
-        """,
-        (actor_id,),
-    ).fetchone()
-    if not row:
-        _raise_api(401, "ERR-AUTH-SESSION", "Sesi aktor tidak ditemukan atau tidak valid.")
-    actor = dict(row)
-    has_sub = bool(
-        conn.execute(
-            """
-            SELECT 1 FROM tbl_pegawai WHERE id_atasan_langsung = ? AND is_active = 1
-            UNION ALL
-            SELECT 1 FROM tbl_pengajuan_cuti WHERE id_approver = ? AND status_pengajuan = 'PENDING_APPROVAL'
-            LIMIT 1
-            """,
-            (actor_id, actor_id),
-        ).fetchone()
-    )
-    role = resolve_rbac_role(actor)
-    actor["rbac_role"] = role
-    actor["has_subordinates"] = has_sub
-    actor["permissions"] = compute_permissions(role, has_sub)
-    return actor
-
-
-def _require_perm(actor: dict[str, Any], perm_key: str, reason: str) -> None:
-    if not actor["permissions"].get(perm_key, False):
-        _raise_api(
-            403,
-            "ERR-RBAC-403",
-            f"Akses ditolak ({actor['rbac_role']}): {reason}",
-        )
-
-
-def _client_ip(request: Request) -> str:
-    return request.client.host if request.client else "127.0.0.1"
-
-
-def _raise_api(status_code: int, code: str, message: str) -> None:
-    raise HTTPException(
-        status_code=status_code,
-        detail={"error_code": code, "message": message},
-    )
-
-
-def _next_id(conn: sqlite3.Connection, table: str, col: str, prefix: str, width: int = 3) -> str:
-    rows = conn.execute(f"SELECT {col} FROM {table}").fetchall()
-    max_num = 0
-    pat = re.compile(rf"^{re.escape(prefix)}(\d+)$")
-    for r in rows:
-        m = pat.match(str(r[0]))
-        if m:
-            max_num = max(max_num, int(m.group(1)))
-    return f"{prefix}{max_num + 1:0{width}d}"
 
 
 # ----------------------------
@@ -342,19 +210,41 @@ def api_overview(request: Request, actor_id: str | None = Query(None)) -> dict[s
             ).fetchall()
         )
         for a in actors:
-            has_sub = bool(
-                conn.execute(
-                    """
-                    SELECT 1 FROM tbl_pegawai WHERE id_atasan_langsung = ? AND is_active = 1
-                    UNION ALL
-                    SELECT 1 FROM tbl_pengajuan_cuti WHERE id_approver = ? AND status_pengajuan = 'PENDING_APPROVAL'
-                    LIMIT 1
-                    """,
-                    (a["id_pegawai"], a["id_pegawai"]),
-                ).fetchone()
-            )
+            has_sub = has_subordinates_or_pending(conn, a["id_pegawai"])
             a["rbac_role"] = resolve_rbac_role(a)
             a["permissions"] = compute_permissions(a["rbac_role"], has_sub)
+
+        if perms["can_approve_cuti"]:
+            pending_lembur = int(
+                conn.execute(
+                    "SELECT COUNT(*) FROM tbl_pengajuan_lembur WHERE status_lembur = 'PENDING_APPROVAL' AND id_approver = ?",
+                    (active_actor["id_pegawai"],),
+                ).fetchone()[0]
+            )
+        else:
+            pending_lembur = 0
+
+        contract_alerts_30d = int(
+            conn.execute(
+                """
+                SELECT COUNT(*) FROM tbl_dokumen_pegawai dp
+                JOIN tbl_pegawai p ON dp.id_pegawai = p.id_pegawai
+                WHERE dp.kategori_dokumen = 'KONTRAK_PKWT'
+                  AND p.is_active = 1
+                  AND dp.tgl_berakhir IS NOT NULL
+                  AND julianday(dp.tgl_berakhir) - julianday('2026-12-21') <= 30
+                """
+            ).fetchone()[0]
+        )
+        open_jobs = int(
+            conn.execute("SELECT COUNT(*) FROM tbl_lowongan WHERE status_lowongan = 'OPEN'").fetchone()[0]
+        )
+        pending_kpi = int(
+            conn.execute(
+                "SELECT COUNT(*) FROM tbl_penilaian_kpi WHERE id_pegawai = ? AND status_kpi = 'TARGET_SET'",
+                (active_actor["id_pegawai"],),
+            ).fetchone()[0]
+        )
 
         if perms["can_view_all_payroll"]:
             latest_period_row = conn.execute(
@@ -377,10 +267,15 @@ def api_overview(request: Request, actor_id: str | None = Query(None)) -> dict[s
             "active_permissions": perms,
             "badges": {
                 "pending_cuti": pending_cuti,
+                "pending_lembur": pending_lembur,
+                "pending_total_approval": pending_cuti + pending_lembur,
                 "my_pending_cuti": my_pending_cuti,
                 "gps_anomalies": gps_anomalies,
                 "kuota_kritis": kuota_kritis,
                 "pending_bank": pending_bank,
+                "contract_alerts_30d": contract_alerts_30d,
+                "open_jobs": open_jobs,
+                "pending_kpi": pending_kpi,
             },
             "home_kpis": {
                 "pegawai_aktif": len(actors),
@@ -436,7 +331,7 @@ def api_login(payload: LoginPayload, request: Request) -> dict[str, Any]:
                 "Status kepegawaian nonaktif (is_active = FALSE). Hubungi Divisi SDM & Umum.",
             )
 
-        if payload.password != DEMO_SSO_PASSWORD:
+        if not verify_sso_password(payload.password):
             tracker["attempts"] += 1
             sisa = 3 - tracker["attempts"]
             if tracker["attempts"] >= 3:
@@ -474,17 +369,7 @@ def api_login(payload: LoginPayload, request: Request) -> dict[str, Any]:
 
         # Login berhasil: reset tracker & catat audit log
         FAILED_LOGIN_TRACKER.pop(ident, None)
-        has_sub = bool(
-            conn.execute(
-                """
-                SELECT 1 FROM tbl_pegawai WHERE id_atasan_langsung = ? AND is_active = 1
-                UNION ALL
-                SELECT 1 FROM tbl_pengajuan_cuti WHERE id_approver = ? AND status_pengajuan = 'PENDING_APPROVAL'
-                LIMIT 1
-                """,
-                (user["id_pegawai"], user["id_pegawai"]),
-            ).fetchone()
-        )
+        has_sub = has_subordinates_or_pending(conn, user["id_pegawai"])
         assigned_role = payload.requested_role or resolve_rbac_role(user)
         user["rbac_role"] = assigned_role
         user["has_subordinates"] = has_sub
@@ -1578,7 +1463,7 @@ def api_queries_catalog() -> dict[str, Any]:
         {"id": "5.6", "kode": "Q-5.6", "kategori": "ANALITIK", "layar": "UI-06", "judul": "Komparasi Cuti Pegawai TETAP vs KONTRAK"},
         {"id": "5.7", "kode": "Q-5.7", "kategori": "ANALITIK", "layar": "UI-06", "judul": "Audit Produktivitas Lembur per Metode Presensi"},
     ]
-    return {"catalog": items, "tables": TABLE_ORDER}
+    return {"catalog": items, "tables": ALL_TABLES, "core_tables": TABLE_ORDER}
 
 
 @app.get("/api/queries/{query_id}")
@@ -1594,7 +1479,7 @@ def api_run_query(query_id: str) -> dict[str, Any]:
 def api_reset_db() -> dict[str, Any]:
     FAILED_LOGIN_TRACKER.clear()
     stats = init_db(force=True)
-    return {"message": "Basis data SQLite berhasil direset ke 228 baris transaksi awal Minggu 9.", "db_stats": stats}
+    return {"message": f"Basis data SQLite berhasil direset ({stats['core_rows']} baris inti + {stats['ext_rows']} baris ekstensi SRS).", "db_stats": stats}
 
 
 @app.get("/api/ml/insights")

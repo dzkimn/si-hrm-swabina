@@ -17,6 +17,7 @@ from typing import Any, Iterator
 APP_DIR = Path(__file__).resolve().parent
 
 _BUNDLED_SQL = APP_DIR / "data" / "SI_HRM_Database_Implementation.sql"
+_EXT_SQL = APP_DIR / "data" / "SI_HRM_SRS_Extension.sql"
 _LEGACY_SQL = (
     APP_DIR.parent
     / "Tugas"
@@ -56,6 +57,17 @@ TABLE_ORDER = [
     "tbl_audit_log",
 ]
 
+EXT_TABLE_ORDER = [
+    "tbl_lowongan",
+    "tbl_pelamar",
+    "tbl_dokumen_pegawai",
+    "tbl_pengajuan_lembur",
+    "tbl_penilaian_kpi",
+    "tbl_rekomendasi_pelatihan",
+]
+
+ALL_TABLES = TABLE_ORDER + EXT_TABLE_ORDER
+
 
 def _extract_ddl_and_dml(sql_text: str) -> str:
     """Ambil Bagian 2 (DDL) dan Bagian 3 (DML) lalu sesuaikan sintaks SQLite."""
@@ -90,7 +102,7 @@ def ensure_db_ready() -> None:
                     "SELECT name FROM sqlite_master WHERE type='table'"
                 ).fetchall()
             }
-            if set(TABLE_ORDER).issubset(existing):
+            if set(ALL_TABLES).issubset(existing):
                 return
         finally:
             conn.close()
@@ -109,7 +121,7 @@ def get_connection() -> Iterator[sqlite3.Connection]:
 
 
 def init_db(force: bool = False) -> dict[str, Any]:
-    """Inisialisasi atau reset SQLite DB dari skrip SQL Minggu 9."""
+    """Inisialisasi atau reset SQLite DB (11 Tabel Inti + 6 Tabel Ekstensi SRS)."""
     with _DB_INIT_LOCK:
         RUNTIME_DIR.mkdir(parents=True, exist_ok=True)
         UPLOADS_DIR.mkdir(parents=True, exist_ok=True)
@@ -126,18 +138,21 @@ def init_db(force: bool = False) -> dict[str, Any]:
                         "SELECT name FROM sqlite_master WHERE type='table'"
                     ).fetchall()
                 }
-                if set(TABLE_ORDER).issubset(existing):
+                if set(ALL_TABLES).issubset(existing):
                     return get_table_counts(conn)
             finally:
                 conn.close()
 
         raw_sql = sql_path.read_text(encoding="utf-8")
         init_script = _extract_ddl_and_dml(raw_sql)
+        ext_script = _EXT_SQL.read_text(encoding="utf-8") if _EXT_SQL.exists() else ""
 
         conn = sqlite3.connect(DB_PATH, timeout=15.0)
         try:
             conn.execute("PRAGMA foreign_keys = OFF;")
             conn.executescript(init_script)
+            if ext_script:
+                conn.executescript(ext_script)
             conn.execute("PRAGMA foreign_keys = ON;")
             conn.commit()
         finally:
@@ -151,14 +166,29 @@ def init_db(force: bool = False) -> dict[str, Any]:
 
 
 def get_table_counts(conn: sqlite3.Connection) -> dict[str, Any]:
-    """Hitung jumlah baris aktif di setiap 11 tabel fisik."""
-    counts: dict[str, int] = {}
+    """Hitung jumlah baris aktif di 11 tabel inti & 6 tabel ekstensi SRS."""
+    core_counts: dict[str, int] = {}
     for tbl in TABLE_ORDER:
-        counts[tbl] = int(conn.execute(f"SELECT COUNT(*) FROM {tbl}").fetchone()[0])
+        core_counts[tbl] = int(conn.execute(f"SELECT COUNT(*) FROM {tbl}").fetchone()[0])
+
+    ext_counts: dict[str, int] = {}
+    for tbl in EXT_TABLE_ORDER:
+        try:
+            ext_counts[tbl] = int(conn.execute(f"SELECT COUNT(*) FROM {tbl}").fetchone()[0])
+        except sqlite3.Error:
+            ext_counts[tbl] = 0
+
+    all_counts = {**core_counts, **ext_counts}
+    core_rows = sum(core_counts.values())
+    ext_rows = sum(ext_counts.values())
     return {
-        "tables": counts,
-        "total_rows": sum(counts.values()),
-        "total_tables": len(counts),
+        "tables": all_counts,
+        "core_tables": len(core_counts),
+        "core_rows": core_rows,
+        "ext_tables": len(ext_counts),
+        "ext_rows": ext_rows,
+        "total_tables": len(all_counts),
+        "total_rows": core_rows + ext_rows,
     }
 
 
