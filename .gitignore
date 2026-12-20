@@ -1,0 +1,10 @@
+__pycache__/
+*.pyc
+*.pyo
+.pytest_cache/
+si_hrm_swabina.db
+uploads/
+.vercel/
+.env
+venv/
+.venv/

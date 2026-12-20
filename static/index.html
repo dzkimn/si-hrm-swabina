@@ -1,0 +1,807 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Swabina HR — Sistem Manajemen SDM PT. Swabina Gatra</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Fira+Code:wght@400;500;600&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="/static/styles.css" />
+  <script src="/static/chart.umd.min.js" defer></script>
+</head>
+<body>
+
+  <!-- =========================================================
+       GERBANG MASUK (FULL-SCREEN SPLIT PORTAL)
+       ========================================================= -->
+  <section id="auth-screen" class="auth-screen">
+    <div class="auth-hero">
+      <div class="auth-hero-mark">
+        <div class="brand-mark" aria-hidden="true">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
+            <path d="M3 21h18M5 21V7l8-4v18M19 21V11l-6-4" />
+          </svg>
+        </div>
+        <div>
+          <div style="font-weight: 700; font-size: 16px; letter-spacing: -0.01em;">Swabina HR</div>
+          <div style="font-size: 12px; color: #9ca3af;">PT. Swabina Gatra &bull; Semen Indonesia Group</div>
+        </div>
+      </div>
+
+      <div class="auth-hero-copy">
+        <div class="auth-kicker">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
+            <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" />
+          </svg>
+          <span>Portal Kepegawaian Terpadu</span>
+        </div>
+        <h1>Kelola SDM, Cuti, Presensi, dan Payroll dalam Satu Tempat.</h1>
+        <p>
+          Platform layanan mandiri karyawan dan manajemen personalia untuk unit operasional
+          Gresik, Pabrik Tuban, dan lini produksi AMDK PT. Swabina Gatra.
+        </p>
+      </div>
+
+      <div class="auth-pillars">
+        <div>
+          <div class="pillar-title">Cuti &amp; Persetujuan</div>
+          <div class="pillar-desc">Saldo kuota otomatis &amp; alur persetujuan atasan langsung</div>
+        </div>
+        <div>
+          <div class="pillar-title">Presensi Geofencing</div>
+          <div class="pillar-desc">Validasi jarak lokasi &amp; pencatatan jam lembur pabrik</div>
+        </div>
+        <div>
+          <div class="pillar-title">Payroll &amp; PPh 21 TER</div>
+          <div class="pillar-desc">Perhitungan lembur 1/173, BPJS, dan slip gaji digital</div>
+        </div>
+      </div>
+    </div>
+
+    <div class="auth-form-pane">
+      <div class="auth-card">
+        <h2>Masuk ke Swabina HR</h2>
+        <p class="auth-card-sub">Gunakan email perusahaan atau NIP Anda untuk mengakses workspace.</p>
+
+        <div id="auth-error-banner" class="banner banner-err hidden" role="alert">
+          <div id="auth-error-msg"></div>
+        </div>
+
+        <form onsubmit="App.handleLogin(event)">
+          <div class="field">
+            <label for="login-ident">Email Perusahaan atau NIP</label>
+            <input id="login-ident" class="input" type="text" required value="muhammad.dzaki@swabinagatra.co.id" placeholder="nama@swabinagatra.co.id atau NIP" />
+          </div>
+
+          <div class="field">
+            <label for="login-pass">Kata Sandi</label>
+            <div style="display: flex; gap: 8px;">
+              <input id="login-pass" class="input" type="password" required value="Swabina@2026" />
+              <button type="button" class="btn btn-secondary btn-sm" onclick="App.toggleAuthPass()" aria-label="Tampilkan sandi">Lihat</button>
+            </div>
+            <span class="field-hint">Kata sandi standar akun demo: <strong>Swabina@2026</strong></span>
+          </div>
+
+          <button id="btn-auth-submit" type="submit" class="btn btn-primary" style="width: 100%; margin-top: 6px; padding: 11px;">
+            Masuk ke Workspace
+          </button>
+        </form>
+
+        <div style="margin-top: 22px; padding-top: 18px; border-top: 1px solid var(--border-hairline);">
+          <div style="font-size: 12px; font-weight: 600; color: var(--text-secondary);">Masuk Cepat Berdasarkan Peran</div>
+          <div class="quick-role-grid">
+            <button type="button" class="quick-role-btn" onclick="App.quickLogin('muhammad.dzaki@swabinagatra.co.id')">
+              <strong>Muhammad Dzaki</strong>
+              <span>Direksi / Manajer TI</span>
+            </button>
+            <button type="button" class="quick-role-btn" onclick="App.quickLogin('rina.kartika@swabinagatra.co.id')">
+              <strong>Rina Kartikasari</strong>
+              <span>Spesialis HRD &amp; Payroll</span>
+            </button>
+            <button type="button" class="quick-role-btn" onclick="App.quickLogin('bambang.suryono@swabinagatra.co.id')">
+              <strong>Bambang Suryono</strong>
+              <span>Manajer / Penyetuju (2 Antrean)</span>
+            </button>
+            <button type="button" class="quick-role-btn" onclick="App.quickLogin('dimas.wahyu@swabinagatra.co.id')">
+              <strong>Dimas Wahyu</strong>
+              <span>Karyawan (ESS)</span>
+            </button>
+          </div>
+
+          <div style="display: flex; justify-content: space-between; margin-top: 14px; font-size: 12px;">
+            <button type="button" class="btn btn-secondary btn-sm" onclick="App.simulateLockout()">Uji Salah Sandi (3x Kunci)</button>
+            <button type="button" class="btn btn-secondary btn-sm" onclick="App.unlockDemo()">Buka Kunci Akun</button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- =========================================================
+       AUTHENTICATED HR WORKSPACE
+       ========================================================= -->
+  <div id="app-shell" class="app-shell hidden">
+    <!-- Quiet Light Sidebar -->
+    <aside id="sidebar" class="sidebar" aria-label="Menu Utama">
+      <div class="sidebar-brand">
+        <div class="brand-mark" aria-hidden="true">
+          <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
+            <path d="M3 21h18M5 21V7l8-4v18M19 21V11l-6-4" />
+          </svg>
+        </div>
+        <div>
+          <div class="brand-name">Swabina HR</div>
+          <div class="brand-org">PT. Swabina Gatra</div>
+        </div>
+      </div>
+
+      <nav class="nav-scroll">
+        <div class="nav-section" data-section-views="home,karyawan">Utama</div>
+        <button class="nav-btn active" data-view="home" onclick="App.navigate('home')">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75"><path d="M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><polyline points="9 22 9 12 15 12 15 22"/></svg>
+          <span class="nav-btn-label">Beranda</span>
+        </button>
+        <button class="nav-btn" data-view="karyawan" onclick="App.navigate('karyawan')">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>
+          <span class="nav-btn-label">Direktori Karyawan</span>
+        </button>
+
+        <div class="nav-section" data-section-views="cuti,persetujuan,presensi">Operasional SDM</div>
+        <button class="nav-btn" data-view="cuti" onclick="App.navigate('cuti')">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75"><rect x="3" y="4" width="18" height="18" rx="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/></svg>
+          <span class="nav-btn-label">Cuti &amp; Izin</span>
+        </button>
+        <button class="nav-btn" data-view="persetujuan" onclick="App.navigate('persetujuan')">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75"><path d="M9 11l3 3L22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/></svg>
+          <span class="nav-btn-label">Persetujuan Cuti</span>
+          <span id="nav-pending-count" class="nav-count">0</span>
+        </button>
+        <button class="nav-btn" data-view="presensi" onclick="App.navigate('presensi')">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75"><path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z"/><circle cx="12" cy="10" r="3"/></svg>
+          <span class="nav-btn-label">Presensi &amp; GPS</span>
+        </button>
+
+        <div id="nav-sec-fin" class="nav-section" data-section-views="payroll,analitik,keamanan">Keuangan &amp; Eksekutif</div>
+        <button class="nav-btn" data-view="payroll" onclick="App.navigate('payroll')">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75"><rect x="2" y="5" width="20" height="14" rx="2"/><line x1="2" y1="10" x2="22" y2="10"/></svg>
+          <span id="nav-payroll-label" class="nav-btn-label">Penggajian &amp; Slip</span>
+        </button>
+        <button class="nav-btn" data-view="analitik" onclick="App.navigate('analitik')">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75"><line x1="18" y1="20" x2="18" y2="10"/><line x1="12" y1="20" x2="12" y2="4"/><line x1="6" y1="20" x2="6" y2="14"/></svg>
+          <span class="nav-btn-label">Laporan Eksekutif</span>
+        </button>
+        <button class="nav-btn" data-view="keamanan" onclick="App.navigate('keamanan')">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
+          <span class="nav-btn-label">Aktivitas &amp; Keamanan</span>
+        </button>
+      </nav>
+
+      <div class="sidebar-footer">
+        <div class="user-mini-card">
+          <div id="sidebar-avatar" class="avatar" style="background:#fee2e2;color:#991b1b;">MD</div>
+          <div class="user-mini-info">
+            <div id="sidebar-user-name" class="user-mini-name">Muhammad Dzaki</div>
+            <div id="sidebar-user-role" class="user-mini-role">Manajer TI &amp; Sistem</div>
+          </div>
+          <button class="btn btn-secondary btn-sm" style="padding: 6px 8px; flex-shrink: 0;" onclick="App.logout()" title="Keluar ke Halaman Login" aria-label="Keluar">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" y1="12" x2="9" y2="12"/></svg>
+          </button>
+        </div>
+
+        <!-- Sakelar Mode Presentasi (Tersembunyi secara visual oleh default) -->
+        <div class="pres-toggle-row" title="Aktifkan untuk menampilkan inspeksi SQL & Database saat presentasi Tugas Besar">
+          <span>Mode Presentasi SQL</span>
+          <label class="switch-pill">
+            <input id="chk-pres-mode" type="checkbox" onchange="App.togglePresentationMode(this.checked)" />
+            <span class="switch-slider"></span>
+          </label>
+        </div>
+      </div>
+    </aside>
+
+    <!-- Konten Utama -->
+    <div class="main-wrap">
+      <header class="topbar">
+        <div class="topbar-left">
+          <button class="mobile-menu-btn" aria-label="Buka Navigasi" onclick="document.getElementById('sidebar').classList.toggle('open')">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 6h16M4 12h16M4 18h16"/></svg>
+          </button>
+          <div class="topbar-breadcrumb">
+            Swabina HR &nbsp;/&nbsp; <strong id="topbar-current-name">Beranda</strong>
+          </div>
+        </div>
+
+        <div class="topbar-right">
+          <select id="topbar-actor-switch" class="role-switch-select" aria-label="Ganti Akun Sesi" onchange="App.switchActor(this.value)"></select>
+          <button class="btn btn-secondary btn-sm" onclick="App.openHelpModal()" title="Pintasan F1">Panduan</button>
+        </div>
+      </header>
+
+      <!-- Bilah Alat Presentasi Tugas Besar (Hanya muncul bila sakelar Mode Presentasi ON) -->
+      <div id="pres-bar" class="pres-bar hidden">
+        <div>
+          <strong>Mode Presentasi Tugas Besar Aktif</strong> &mdash; Basis data aktif: <span id="pres-db-stats" class="mono-subtle">11 Tabel | 228 Baris</span>
+        </div>
+        <div class="btn-row">
+          <button class="btn btn-secondary btn-sm" onclick="App.openSqlExplorer()">Inspeksi 15 Query SQL</button>
+          <button class="btn btn-secondary btn-sm" onclick="App.resetDatabase()">Reset Data Awal (228 Baris)</button>
+        </div>
+      </div>
+
+      <main class="page-container">
+        <div id="global-banner" class="banner hidden" role="alert">
+          <div id="global-banner-msg"></div>
+          <button class="btn btn-secondary btn-sm" onclick="App.hideBanner()">Tutup</button>
+        </div>
+
+        <!-- VIEW 1: BERANDA RINGKASAN -->
+        <section id="view-home" class="app-view">
+          <div class="page-header">
+            <div>
+              <h1 id="home-greeting">Selamat Datang Kembali</h1>
+              <p id="home-sub">Ringkasan operasional kepegawaian, persetujuan, dan penggajian PT. Swabina Gatra.</p>
+            </div>
+            <div class="btn-row">
+              <button class="btn btn-secondary" onclick="App.openPresensiDrawer()">Catat Kehadiran</button>
+              <button class="btn btn-primary" onclick="App.openCutiDrawer()">+ Ajukan Cuti</button>
+            </div>
+          </div>
+
+          <div class="kpi-grid">
+            <div class="kpi-card">
+              <div id="home-kpi1-title" class="kpi-title">Karyawan Aktif</div>
+              <div id="home-kpi-emp" class="kpi-val">15</div>
+              <div id="home-kpi1-meta" class="kpi-meta">Tersebar di 5 divisi operasional</div>
+            </div>
+            <div class="kpi-card">
+              <div id="home-kpi2-title" class="kpi-title">Menunggu Persetujuan</div>
+              <div id="home-kpi-pending" class="kpi-val">0</div>
+              <div id="home-kpi2-meta" class="kpi-meta">Permohonan cuti perlu ditinjau</div>
+            </div>
+            <div class="kpi-card">
+              <div id="home-kpi3-title" class="kpi-title">Sisa Kuota Cuti Anda</div>
+              <div id="home-kpi-quota" class="kpi-val">10 Hari</div>
+              <div id="home-kpi3-meta" class="kpi-meta">Periode hak tahunan 2026</div>
+            </div>
+            <div class="kpi-card">
+              <div id="home-kpi4-title" class="kpi-title">Realisasi Payroll Terakhir</div>
+              <div id="home-kpi-payroll" class="kpi-val">Rp 0</div>
+              <div id="home-kpi-payroll-sub" class="kpi-meta">Periode 2026-10</div>
+            </div>
+          </div>
+
+          <div class="grid-2">
+            <div class="card">
+              <div class="card-head">
+                <div>
+                  <h3 id="home-left-title">Membutuhkan Tinjauan Segera</h3>
+                  <div id="home-left-sub" class="card-head-sub">Pengajuan cuti tim yang menunggu persetujuan atasan</div>
+                </div>
+                <button id="home-left-btn" class="btn btn-secondary btn-sm" onclick="App.navigate('persetujuan')">Buka Semua</button>
+              </div>
+              <div id="home-pending-list" class="card-body"></div>
+            </div>
+
+            <div class="card">
+              <div class="card-head">
+                <div>
+                  <h3 id="home-right-title">Aktivitas Terbaru</h3>
+                  <div id="home-right-sub" class="card-head-sub">Catatan aktivitas pengajuan, persetujuan, dan penggajian</div>
+                </div>
+                <button id="home-right-btn" class="btn btn-secondary btn-sm" onclick="App.navigate('keamanan')">Lihat Riwayat</button>
+              </div>
+              <div id="home-activity-list" class="card-body"></div>
+            </div>
+          </div>
+        </section>
+
+        <!-- VIEW 2: DIREKTORI KARYAWAN -->
+        <section id="view-karyawan" class="app-view hidden">
+          <div class="page-header">
+            <div>
+              <h1>Direktori Karyawan</h1>
+              <p>Kelola data personalia, posisi struktural, status kepegawaian, dan kompensasi dasar.</p>
+            </div>
+            <div class="btn-row">
+              <span id="emp-readonly-chip" class="badge badge-muted hidden">Mode Tinjauan Direksi</span>
+              <button id="btn-add-emp" class="btn btn-primary" onclick="App.openPegawaiDrawer()">+ Tambah Karyawan</button>
+            </div>
+          </div>
+
+          <div id="dept-strip" class="dept-strip"></div>
+
+          <div class="card">
+            <div class="toolbar">
+              <div class="pill-tabs">
+                <button class="pill-tab active" data-emp-status="ALL" onclick="App.filterEmployees('ALL')">Semua Karyawan</button>
+                <button class="pill-tab" data-emp-status="TETAP" onclick="App.filterEmployees('TETAP')">Karyawan Tetap</button>
+                <button class="pill-tab" data-emp-status="KONTRAK" onclick="App.filterEmployees('KONTRAK')">Karyawan Kontrak</button>
+              </div>
+              <input id="emp-search" class="input" style="width: 260px;" type="search" placeholder="Cari nama, NIP, atau divisi..." oninput="App.renderEmployeeTable()" />
+            </div>
+            <div class="table-wrap">
+              <table class="sa-table">
+                <thead>
+                  <tr>
+                    <th>Karyawan</th>
+                    <th>Jabatan &amp; Divisi</th>
+                    <th>Atasan Langsung</th>
+                    <th>Status</th>
+                    <th class="num">Gaji Pokok</th>
+                    <th class="num">Sisa Cuti</th>
+                    <th></th>
+                  </tr>
+                </thead>
+                <tbody id="emp-table-body"></tbody>
+              </table>
+            </div>
+          </div>
+        </section>
+
+        <!-- VIEW 3: CUTI & IZIN -->
+        <section id="view-cuti" class="app-view hidden">
+          <div class="page-header">
+            <div>
+              <h1>Cuti &amp; Izin Karyawan</h1>
+              <p>Pantau saldo kuota cuti tahunan, riwayat pengajuan, dan lampiran keterangan medis.</p>
+            </div>
+            <div class="btn-row">
+              <select id="cuti-actor-select" class="input" style="width: 250px;" aria-label="Pilih Karyawan" onchange="App.loadCutiView(this.value)"></select>
+              <button class="btn btn-primary" onclick="App.openCutiDrawer()">+ Ajukan Cuti Baru</button>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="card-body" style="display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 20px;">
+              <div style="flex: 1; min-width: 260px;">
+                <div style="font-size: 13px; color: var(--text-secondary);">Saldo Hak Cuti Tahunan 2026 &mdash; <strong id="cuti-owner-name">-</strong></div>
+                <div style="font-size: 24px; font-weight: 700; margin-top: 4px;" class="tnum"><span id="cuti-sisa-big">12</span> <span style="font-size: 14px; font-weight: 500; color: var(--text-muted);">hari tersisa dari <span id="cuti-hak-big">12</span> hari</span></div>
+                <div class="progress-track"><div id="cuti-progress-fill" class="progress-fill" style="width: 80%;"></div></div>
+              </div>
+              <div style="display: flex; gap: 28px;">
+                <div>
+                  <div class="kpi-title">Sudah Terpakai</div>
+                  <div id="cuti-used-val" class="kpi-val" style="font-size: 20px;">0 Hari</div>
+                </div>
+                <div>
+                  <div class="kpi-title">Atasan Penyetuju</div>
+                  <div id="cuti-approver-val" style="font-size: 14px; font-weight: 600; margin-top: 10px;">-</div>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="toolbar">
+              <div class="pill-tabs">
+                <button class="pill-tab active" data-cuti-filter="all" onclick="App.setCutiFilter('all')">Semua Riwayat</button>
+                <button class="pill-tab" data-cuti-filter="approved_aug" onclick="App.setCutiFilter('approved_aug')">Disetujui Agt 2026</button>
+                <button class="pill-tab" data-cuti-filter="medical" onclick="App.setCutiFilter('medical')">Lampiran Surat Dokter</button>
+                <button class="pill-tab" data-cuti-filter="critical_quota" onclick="App.setCutiFilter('critical_quota')">Karyawan Kuota Menipis</button>
+              </div>
+              <span id="cuti-row-count" class="badge badge-muted">0 data</span>
+            </div>
+            <div class="table-wrap">
+              <table class="sa-table">
+                <thead id="cuti-table-head"></thead>
+                <tbody id="cuti-table-body"></tbody>
+              </table>
+            </div>
+          </div>
+        </section>
+
+        <!-- VIEW 4: PERSETUJUAN CUTI -->
+        <section id="view-persetujuan" class="app-view hidden">
+          <div class="page-header">
+            <div>
+              <h1>Persetujuan Cuti Berjenjang</h1>
+              <p>Tinjau permohonan cuti tim Anda, periksa kecukupan kuota, dan berikan keputusan.</p>
+            </div>
+            <div class="pill-tabs">
+              <button class="pill-tab active" data-appr-tab="pending" onclick="App.setApprTab('pending')">Menunggu Keputusan</button>
+              <button class="pill-tab" data-appr-tab="history" onclick="App.setApprTab('history')">Riwayat Ditolak &amp; Batal</button>
+            </div>
+          </div>
+
+          <div id="appr-pending-wrap"></div>
+          <div id="appr-history-wrap" class="card hidden">
+            <div class="table-wrap">
+              <table class="sa-table">
+                <thead>
+                  <tr>
+                    <th>No. Registrasi</th>
+                    <th>Pemohon</th>
+                    <th>Kategori</th>
+                    <th>Tanggal Mulai</th>
+                    <th>Catatan Keputusan</th>
+                    <th>Penyetuju</th>
+                    <th>Status</th>
+                  </tr>
+                </thead>
+                <tbody id="appr-history-body"></tbody>
+              </table>
+            </div>
+          </div>
+        </section>
+
+        <!-- VIEW 5: PRESENSI & GPS -->
+        <section id="view-presensi" class="app-view hidden">
+          <div class="page-header">
+            <div>
+              <h1>Presensi &amp; Verifikasi Lokasi</h1>
+              <p>Pantau kehadiran harian pabrik/kantor, jam lembur, dan jarak validasi GPS (batas 50 meter).</p>
+            </div>
+            <button class="btn btn-primary" onclick="App.openPresensiDrawer()">+ Catat Kehadiran GPS</button>
+          </div>
+
+          <div id="presensi-anomaly-banner" class="banner banner-warn hidden"></div>
+
+          <div class="card">
+            <div class="toolbar">
+              <div class="pill-tabs">
+                <button class="pill-tab active" data-pres-tab="ALL" onclick="App.filterPresensi('ALL')">Semua Log Kehadiran</button>
+                <button class="pill-tab" data-pres-tab="ANOMALY" onclick="App.filterPresensi('ANOMALY')">Terlambat / Luar Radius (&gt; 50m)</button>
+                <button class="pill-tab" data-pres-tab="LEMBUR" onclick="App.filterPresensi('LEMBUR')">Dengan Lembur Sah</button>
+              </div>
+              <span id="presensi-count" class="badge badge-muted">0 log</span>
+            </div>
+            <div class="table-wrap">
+              <table class="sa-table">
+                <thead>
+                  <tr>
+                    <th>Karyawan</th>
+                    <th>Tanggal</th>
+                    <th>Jam Kerja</th>
+                    <th>Metode</th>
+                    <th class="num">Radius GPS</th>
+                    <th class="num">Lembur</th>
+                    <th>Status</th>
+                  </tr>
+                </thead>
+                <tbody id="presensi-table-body"></tbody>
+              </table>
+            </div>
+          </div>
+        </section>
+
+        <!-- VIEW 6: PENGGAJIAN & SLIP GAJI -->
+        <section id="view-payroll" class="app-view hidden">
+          <div class="page-header">
+            <div>
+              <h1 id="pay-heading">Penggajian &amp; Slip Gaji</h1>
+              <p id="pay-subheading">Kelola pencairan gaji bulanan, lembur 1/173, iuran BPJS, dan pajak PPh 21 TER PP 58/2023.</p>
+            </div>
+            <div class="btn-row">
+              <select id="payroll-period-select" class="input tnum" style="width: 150px;" aria-label="Pilih Periode" onchange="App.loadPayrollView(this.value)"></select>
+              <button id="btn-run-payroll" class="btn btn-primary" onclick="App.openProcessPayrollModal()">Proses Payroll Baru</button>
+            </div>
+          </div>
+
+          <div class="kpi-grid">
+            <div class="kpi-card">
+              <div class="kpi-title">Total Penghasilan Bruto</div>
+              <div id="pay-kpi-bruto" class="kpi-val">Rp 0</div>
+              <div id="pay-kpi-count" class="kpi-meta">0 slip gaji</div>
+            </div>
+            <div class="kpi-card">
+              <div class="kpi-title">Total Upah Lembur (1/173)</div>
+              <div id="pay-kpi-lembur" class="kpi-val">Rp 0</div>
+              <div id="pay-kpi-jam" class="kpi-meta">0 jam terverifikasi</div>
+            </div>
+            <div class="kpi-card">
+              <div class="kpi-title">Potongan BPJS &amp; PPh 21</div>
+              <div id="pay-kpi-pot" class="kpi-val">Rp 0</div>
+              <div class="kpi-meta">Iuran wajib &amp; pajak efektif TER</div>
+            </div>
+            <div class="kpi-card">
+              <div class="kpi-title">Total Gaji Bersih Dibayarkan</div>
+              <div id="pay-kpi-net" class="kpi-val" style="color: var(--emerald-ink);">Rp 0</div>
+              <div class="kpi-meta">Take home pay periode berjalan</div>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="toolbar">
+              <div class="pill-tabs">
+                <button class="pill-tab active" data-pay-tab="all" onclick="App.setPayrollTab('all')">Semua Slip Gaji</button>
+                <button id="pay-tab-kontrak" class="pill-tab" data-pay-tab="kontrak_ot" onclick="App.setPayrollTab('kontrak_ot')">Kontrak Lembur Tinggi (&gt;= 12 Jam)</button>
+              </div>
+              <span class="field-hint" style="margin:0;">Klik baris karyawan untuk membuka rincian komponen slip gaji</span>
+            </div>
+            <div class="table-wrap">
+              <table class="sa-table">
+                <thead>
+                  <tr>
+                    <th>Karyawan &amp; No. Slip</th>
+                    <th>Status Kerja</th>
+                    <th class="num">Lembur</th>
+                    <th class="num">Gaji Bruto</th>
+                    <th class="num">Potongan</th>
+                    <th class="num">Gaji Bersih</th>
+                    <th>Status Transfer</th>
+                    <th></th>
+                  </tr>
+                </thead>
+                <tbody id="payroll-table-body"></tbody>
+              </table>
+            </div>
+          </div>
+        </section>
+
+        <!-- VIEW 7: LAPORAN EKSEKUTIF -->
+        <section id="view-analitik" class="app-view hidden">
+          <div class="page-header">
+            <div>
+              <h1>Laporan &amp; Analitik Eksekutif</h1>
+              <p>Ringkasan realisasi biaya SDM, tren lembur bulanan, pola absensi, dan beban persetujuan.</p>
+            </div>
+            <div class="btn-row">
+              <button class="btn btn-secondary" onclick="App.exportAnalyticsCsv()">Unduh CSV</button>
+              <button class="btn btn-secondary" onclick="window.print()">Cetak Ringkasan</button>
+            </div>
+          </div>
+
+          <!-- Filter Bisnis Alami -->
+          <div class="card">
+            <div class="card-body" style="padding: 14px 20px; display: flex; flex-wrap: wrap; align-items: center; gap: 14px;">
+              <div style="min-width: 170px;">
+                <label style="display:block;font-size:11.5px;color:var(--text-muted);margin-bottom:4px;">Periode Transaksi</label>
+                <select id="flt-periode" class="input" onchange="App.loadAnalitikView()">
+                  <option value="ALL">Semua 3 Bulan (Agt–Okt)</option>
+                  <option value="2026-10">Oktober 2026</option>
+                  <option value="2026-09">September 2026</option>
+                  <option value="2026-08">Agustus 2026</option>
+                </select>
+              </div>
+              <div style="min-width: 220px;">
+                <label style="display:block;font-size:11.5px;color:var(--text-muted);margin-bottom:4px;">Departemen</label>
+                <select id="flt-dept" class="input" onchange="App.loadAnalitikView()">
+                  <option value="ALL">Semua Departemen</option>
+                  <option value="SDM-GA">Divisi SDM &amp; Umum</option>
+                  <option value="OPS-TBN">Divisi Operasional Tuban</option>
+                  <option value="AMDK-SWA">Divisi Produksi AMDK SWA</option>
+                  <option value="FIN-ACC">Divisi Keuangan &amp; Akuntansi</option>
+                  <option value="IT-DIG">Divisi TI &amp; Sistem</option>
+                </select>
+              </div>
+              <div style="min-width: 180px;">
+                <label style="display:block;font-size:11.5px;color:var(--text-muted);margin-bottom:4px;">Status Karyawan</label>
+                <select id="flt-status" class="input" onchange="App.loadAnalitikView()">
+                  <option value="ALL">Semua Status</option>
+                  <option value="TETAP">Karyawan Tetap</option>
+                  <option value="KONTRAK">Karyawan Kontrak</option>
+                </select>
+              </div>
+              <div style="margin-left: auto; align-self: flex-end;">
+                <button class="btn btn-secondary btn-sm" onclick="App.resetBusinessFilters()">Reset Filter</button>
+              </div>
+            </div>
+          </div>
+
+          <div class="grid-2">
+            <div class="card">
+              <div class="card-head">
+                <div>
+                  <h3>Realisasi Gaji &amp; Biaya Lembur per Departemen</h3>
+                  <div class="card-head-sub">Akumulasi pengeluaran bersih dan upah lembur unit kerja</div>
+                </div>
+                <button class="btn btn-secondary btn-sm pres-only hidden" onclick="App.showSqlModal('q53_payroll_dept')">Lihat SQL</button>
+              </div>
+              <div class="card-body"><div class="chart-box"><canvas id="ch-payroll-dept"></canvas></div></div>
+            </div>
+
+            <div class="card">
+              <div class="card-head">
+                <div>
+                  <h3>Tren Pengeluaran Gaji &amp; Jam Lembur Bulanan</h3>
+                  <div class="card-head-sub">Perbandingan total penghasilan bruto dan jam lembur</div>
+                </div>
+                <button class="btn btn-secondary btn-sm pres-only hidden" onclick="App.showSqlModal('q54_tren_bulanan')">Lihat SQL</button>
+              </div>
+              <div class="card-body"><div class="chart-box"><canvas id="ch-tren-bulanan"></canvas></div></div>
+            </div>
+
+            <div class="card">
+              <div class="card-head">
+                <div>
+                  <h3>Beban Pengajuan Cuti per Departemen</h3>
+                  <div class="card-head-sub">Total hari kerja cuti yang diajukan dan disetujui</div>
+                </div>
+                <button class="btn btn-secondary btn-sm pres-only hidden" onclick="App.showSqlModal('q51_cuti_dept')">Lihat SQL</button>
+              </div>
+              <div class="card-body"><div class="chart-box"><canvas id="ch-cuti-dept"></canvas></div></div>
+            </div>
+
+            <div class="card">
+              <div class="card-head">
+                <div>
+                  <h3>Distribusi Beban Tinjauan Penyetuju</h3>
+                  <div class="card-head-sub">Perbandingan persetujuan, penolakan, dan antrean aktif per pejabat</div>
+                </div>
+                <button class="btn btn-secondary btn-sm pres-only hidden" onclick="App.showSqlModal('q55_approver_bottleneck')">Lihat SQL</button>
+              </div>
+              <div class="card-body"><div class="chart-box"><canvas id="ch-approver-load"></canvas></div></div>
+            </div>
+          </div>
+
+          <div class="grid-2">
+            <div class="card">
+              <div class="card-head">
+                <div>
+                  <h3>Pemantauan Frekuensi Cuti Tinggi</h3>
+                  <div class="card-head-sub">Karyawan dengan minimal 3 kali pengajuan cuti pada periode terpilih</div>
+                </div>
+                <button class="btn btn-secondary btn-sm pres-only hidden" onclick="App.showSqlModal('q52_early_warning')">Lihat SQL</button>
+              </div>
+              <div class="table-wrap">
+                <table class="sa-table">
+                  <thead><tr><th>Karyawan</th><th>Status</th><th>Divisi</th><th class="num">Frekuensi</th><th class="num">Total Hari</th></tr></thead>
+                  <tbody id="ana-ew-body"></tbody>
+                </table>
+              </div>
+            </div>
+
+            <div class="card">
+              <div class="card-head">
+                <div>
+                  <h3>Produktivitas Lembur Berdasarkan Metode Presensi</h3>
+                  <div class="card-head-sub">Rata-rata akurasi jarak GPS dan total jam lembur per perangkat</div>
+                </div>
+                <button class="btn btn-secondary btn-sm pres-only hidden" onclick="App.showSqlModal('q57_presensi_metode')">Lihat SQL</button>
+              </div>
+              <div class="table-wrap">
+                <table class="sa-table">
+                  <thead><tr><th>Metode Kehadiran</th><th class="num">Jumlah Log</th><th class="num">Rata Radius</th><th class="num">Total Lembur</th></tr></thead>
+                  <tbody id="ana-pres-body"></tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- VIEW 8: AKTIVITAS & KEAMANAN -->
+        <section id="view-keamanan" class="app-view hidden">
+          <div class="page-header">
+            <div>
+              <h1>Aktivitas &amp; Keamanan Sistem</h1>
+              <p>Jejak aktivitas login, pengajuan cuti, persetujuan, dan pemrosesan gaji secara kronologis.</p>
+            </div>
+            <button class="btn btn-secondary" onclick="App.loadKeamananView()">Muat Ulang</button>
+          </div>
+          <div class="card">
+            <div class="table-wrap">
+              <table class="sa-table">
+                <thead>
+                  <tr>
+                    <th>Waktu</th>
+                    <th>Pengguna</th>
+                    <th>Aktivitas</th>
+                    <th>Keterangan</th>
+                    <th>Alamat IP</th>
+                  </tr>
+                </thead>
+                <tbody id="sec-table-body"></tbody>
+              </table>
+            </div>
+          </div>
+        </section>
+      </main>
+    </div>
+  </div>
+
+  <!-- =========================================================
+       RIGHT SLIDE-OVER DRAWER (Tambah/Edit Karyawan, Ajukan Cuti, GPS Check-In, Rincian Slip, SQL Proof)
+       ========================================================= -->
+  <div id="drawer-backdrop" class="drawer-backdrop hidden" onclick="if(event.target===this) App.closeDrawer()">
+    <aside class="drawer-panel" role="dialog" aria-modal="true" aria-labelledby="drawer-title">
+      <div class="drawer-head">
+        <div>
+          <h3 id="drawer-title">Judul Panel</h3>
+          <p id="drawer-subtitle"></p>
+        </div>
+        <button class="btn btn-secondary btn-sm" onclick="App.closeDrawer()">Tutup</button>
+      </div>
+      <div id="drawer-body" class="drawer-body"></div>
+      <div id="drawer-foot" class="drawer-foot hidden"></div>
+    </aside>
+  </div>
+
+  <!-- Modal Pratinjau & Cetak Slip Gaji PDF -->
+  <div id="payslip-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true">
+    <div class="modal-card">
+      <div class="drawer-head no-print">
+        <div>
+          <h3>Dokumen Slip Gaji Elektronik</h3>
+          <p>Format resmi siap cetak atau simpan sebagai berkas PDF</p>
+        </div>
+        <div class="btn-row">
+          <button class="btn btn-primary btn-sm" onclick="window.print()">Cetak / Simpan PDF</button>
+          <button class="btn btn-secondary btn-sm" onclick="document.getElementById('payslip-modal').classList.add('hidden')">Tutup</button>
+        </div>
+      </div>
+      <div id="payslip-modal-body" class="drawer-body"></div>
+    </div>
+  </div>
+
+  <!-- Modal Proses Batch Payroll -->
+  <div id="payroll-gen-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true">
+    <div class="modal-card" style="max-width: 460px;">
+      <div class="drawer-head">
+        <div>
+          <h3>Proses Penggajian Bulanan</h3>
+          <p>Menghitung gaji, lembur 1/173, BPJS, dan PPh 21 TER untuk seluruh karyawan aktif</p>
+        </div>
+        <button class="btn btn-secondary btn-sm" onclick="document.getElementById('payroll-gen-modal').classList.add('hidden')">Tutup</button>
+      </div>
+      <form onsubmit="App.submitPayrollGenerate(event)">
+        <div class="drawer-body">
+          <div class="field">
+            <label for="gen-pay-month">Periode Bulan Penggajian</label>
+            <input id="gen-pay-month" class="input tnum" type="month" value="2026-11" required />
+          </div>
+          <div class="field">
+            <label for="gen-pay-date">Tanggal Pencairan Bank</label>
+            <input id="gen-pay-date" class="input tnum" type="date" value="2026-11-28" required />
+          </div>
+        </div>
+        <div class="drawer-foot">
+          <button type="button" class="btn btn-secondary" onclick="document.getElementById('payroll-gen-modal').classList.add('hidden')">Batal</button>
+          <button type="submit" class="btn btn-primary">Jalankan Perhitungan</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Modal Panduan Pengguna [F1] -->
+  <div id="help-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true">
+    <div class="modal-card" style="max-width: 620px;">
+      <div class="drawer-head">
+        <div>
+          <h3>Panduan Penggunaan Swabina HR</h3>
+          <p>Ringkasan alur kerja masing-masing modul portal SDM PT. Swabina Gatra</p>
+        </div>
+        <button class="btn btn-secondary btn-sm" onclick="App.closeHelpModal()">Tutup</button>
+      </div>
+      <div class="drawer-body">
+        <p style="margin-top:0;color:var(--text-secondary);">Anda dapat berganti peran pengguna kapan saja melalui menu dropdown di kanan atas layar untuk meninjau pengalaman Karyawan (ESS), Supervisor Penyetuju, HRD/Payroll, maupun Direksi.</p>
+        <ul style="padding-left:18px;line-height:1.75;color:var(--text-primary);">
+          <li><strong>Beranda &amp; Cuti</strong>: Periksa sisa kuota tahunan dan ajukan cuti atau surat sakit (PDF/JPG maks. 5 MB).</li>
+          <li><strong>Persetujuan &amp; Presensi</strong>: Setujui atau tolak permohonan cuti tim dengan pemotongan saldo otomatis, serta catat kehadiran GPS.</li>
+          <li><strong>Penggajian &amp; Laporan</strong>: Proses penggajian bulanan, tinjau rincian slip per komponen, cetak PDF, serta pantau grafik departemen.</li>
+          <li><strong>Mode Presentasi SQL</strong>: Aktifkan sakelar di pojok kiri bawah sidebar bila memerlukan inspeksi 15 kueri SQL saat demo Tugas Besar.</li>
+        </ul>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal Inspeksi SQL Live (Hanya muncul pada Mode Presentasi) -->
+  <div id="sql-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true">
+    <div class="modal-card" style="max-width: 900px;">
+      <div class="drawer-head">
+        <div>
+          <h3 id="sql-modal-title">Inspeksi Kueri SQL Basis Data (Mode Presentasi)</h3>
+          <p id="sql-modal-sub">Eksekusi langsung terhadap skema relasional 3NF SQLite (11 Tabel)</p>
+        </div>
+        <div class="btn-row">
+          <button class="btn btn-secondary btn-sm" onclick="document.getElementById('sql-modal').classList.add('hidden')">Tutup</button>
+        </div>
+      </div>
+      <div class="drawer-body">
+        <select id="sql-modal-select" class="input" style="width: 100%; margin-bottom: 12px; display:none;" onchange="App.runExplorerQuery(this.value)"></select>
+        <pre id="sql-modal-pre" class="sql-pre"></pre>
+        <div id="sql-modal-result-wrap" style="margin-top: 14px;" class="table-wrap hidden">
+          <table class="sa-table">
+            <thead id="sql-modal-head"></thead>
+            <tbody id="sql-modal-body"></tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div id="toast-stack" class="toast-stack" aria-live="polite"></div>
+
+  <script src="/static/app.js"></script>
+</body>
+</html>

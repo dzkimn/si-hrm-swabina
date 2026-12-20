@@ -1,0 +1,11 @@
+__pycache__/
+*.pyc
+*.pyo
+.pytest_cache/
+si_hrm_swabina.db
+uploads/
+.venv/
+venv/
+.env
+start_server.bat
+test_backend.py
