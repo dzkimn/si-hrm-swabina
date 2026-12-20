@@ -1,6 +1,6 @@
 /* Swabina HR — Controller UI Modul SRS Lengkap (Rekrutmen NLP, ID Card QR, Lembur, Bank CSV, KPI/Training, What-If DSS & Turnover Risk) */
 
-const SrsUI = (() => {
+var SrsUI = (window.SrsUI = (() => {
   const s = {
     rekTab: "pelamar",
     rekData: null,
@@ -891,4 +891,4 @@ const SrsUI = (() => {
     ensureDefaultWhatIf,
     runWhatIfSim,
   };
-})();
+})());
